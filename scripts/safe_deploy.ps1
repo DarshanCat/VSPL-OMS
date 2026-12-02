@@ -43,6 +43,11 @@ $svc0 = gcloud run services describe $SERVICE --region=$REGION --project=$PROJEC
 $serving = $svc0.status.traffic | Where-Object { $_.revisionName -and $_.percent -gt 0 } | Sort-Object percent -Descending | Select-Object -First 1
 $rev = if ($serving) { $serving.revisionName } else { "" }
 if (-not $rev) { Fail "could not find the revision that serves traffic." }
+# Safety: a deploy must build on the NEWEST revision (every earlier deploy made it the serving one). If another revision
+# is serving, someone rolled back or traffic is odd: stop instead of building on the wrong image.
+$latestReady = $svc0.status.latestReadyRevisionName
+Write-Host "      traffic: $(($svc0.status.traffic | ForEach-Object { "$($_.revisionName) $($_.percent)% [$($_.tag)]" }) -join ' | ') | latest ready: $latestReady"
+if ($latestReady -and $rev -ne $latestReady) { Fail "the serving revision ($rev) is not the newest ready revision ($latestReady). Check the traffic split before deploying." }
 $prodImage = (gcloud run revisions describe $rev --region=$REGION --project=$PROJECT --format="value(spec.containers[0].image)").Trim()
 if (-not $rev -or -not $prodImage) { Fail "could not read the serving revision." }
 Write-Host "[1/6] Production now serves $rev`n      image $prodImage" -ForegroundColor Yellow
