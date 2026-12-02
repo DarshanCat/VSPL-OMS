@@ -20,7 +20,7 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.mms_notice import MmsRejectionGrn, MmsRejectionNotice
+from app.models.mms_notice import MmsRejectionGrn, MmsRejectionNotice, RejectionLotDecision
 from app.models.mrb import MRBReview
 
 logger = logging.getLogger("vspl.mms_link")
@@ -121,7 +121,7 @@ class MmsLinkService:
 
     # ------------------------------------------------------------------ send
     @staticmethod
-    def _post(body: Dict[str, Any]) -> Optional[str]:
+    def _post(body: Dict[str, Any], path: str = NOTICE_PATH) -> Optional[str]:
         """POST one notice. None on success, else a short error. Never raises."""
         try:
             base = (settings.MMS_API_URL or "").rstrip("/")
@@ -130,7 +130,7 @@ class MmsLinkService:
                 return "MMS_API_URL is not configured."
             token = _token_provider(audience)
             req = urllib.request.Request(
-                base + NOTICE_PATH, data=json.dumps(body).encode("utf-8"), method="POST",
+                base + path, data=json.dumps(body).encode("utf-8"), method="POST",
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=settings.MMS_API_TIMEOUT_SECONDS) as resp:
                 return None if 200 <= resp.status < 300 else f"MMS answered {resp.status}."
@@ -200,6 +200,7 @@ class MmsLinkService:
     def rejection_stock(db: Session, grn_status: Optional[str] = None, limit: int = 500) -> Dict[str, Any]:
         """One row per rejected lot reported to MMS, with whether Stores has booked its GRN."""
         grns = {g.mrb_id: g for g in db.query(MmsRejectionGrn).all()}
+        decisions = {d.mrb_id: d for d in db.query(RejectionLotDecision).all()}
         rows: List[Dict[str, Any]] = []
         for n in db.query(MmsRejectionNotice).order_by(MmsRejectionNotice.created_at.desc(), MmsRejectionNotice.mrb_number.desc()).all():
             try:
@@ -207,6 +208,7 @@ class MmsLinkService:
             except Exception:
                 body = {}
             g = grns.get(n.mrb_id)
+            d = decisions.get(n.mrb_id)
             rows.append({
                 "mrb_id": str(n.mrb_id), "mrb_number": n.mrb_number,
                 "work_order_number": body.get("work_order_number"), "part_number": body.get("part_number"),
@@ -221,10 +223,22 @@ class MmsLinkService:
                 "difference": (n.pieces - g.pieces_received) if g is not None else None,
                 "remarks": g.remarks if g is not None else None, "grn_by": g.created_by if g is not None else None,
                 "grn_at": _iso(g.mms_created_at or g.received_at) if g is not None else None,
+                "decision": d.decision if d is not None else None,
+                "decision_by": d.decided_by_name if d is not None else None,
+                "decided_at": _iso(d.decided_at) if d is not None else None,
+                "decision_remarks": d.remarks if d is not None else None,
+                "conversion_wo_number": d.conversion_wo_number if d is not None else None,
+                "destination_part_number": d.destination_part_number if d is not None else None,
+                "decision_note": d.tracking_note if d is not None else None,
+                "decision_sent_to_mms": (d.mms_status == "SENT") if d is not None else None,
+                "decision_send_error": (d.mms_error if d.mms_status != "SENT" else None) if d is not None else None,
             })
         summary = {"total": len(rows), "awaiting_grn": sum(1 for r in rows if r["grn_status"] == "AWAITING_GRN"),
                    "grn_done": sum(1 for r in rows if r["grn_status"] == "GRN_DONE"),
-                   "not_sent_to_mms": sum(1 for r in rows if not r["sent_to_mms"])}
+                   "not_sent_to_mms": sum(1 for r in rows if not r["sent_to_mms"]),
+                   "to_decide": sum(1 for r in rows if r["grn_status"] == "GRN_DONE" and r["decision"] is None),
+                   "conversion": sum(1 for r in rows if r["decision"] == "CONVERSION"),
+                   "melting": sum(1 for r in rows if r["decision"] == "MELTING")}
         if grn_status:
             rows = [r for r in rows if r["grn_status"] == grn_status]
         return {"summary": summary, "items": rows[:limit]}

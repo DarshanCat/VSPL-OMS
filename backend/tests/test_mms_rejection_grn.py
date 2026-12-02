@@ -192,7 +192,9 @@ def test_rejection_stock_shows_done_and_awaiting_with_counts(env):
     assert env.client.post(INBOUND, json=_grn(a), headers=H).status_code == 201
     data = env.client.get("/api/v1/rejection-stock").json()
     assert data["enabled"] is True
-    assert data["summary"] == {"total": 3, "awaiting_grn": 2, "grn_done": 1, "not_sent_to_mms": 1}
+    assert {k: data["summary"][k] for k in ("total", "awaiting_grn", "grn_done", "not_sent_to_mms")} == {"total": 3, "awaiting_grn": 2, "grn_done": 1, "not_sent_to_mms": 1}
+    assert data["summary"]["to_decide"] == 1 and data["summary"]["conversion"] == 0 and data["summary"]["melting"] == 0
+    assert data["can_decide"] is True                                        # the test user is an Admin
     by = {r["mrb_number"]: r for r in data["items"]}
     assert by["MRB-00001"]["grn_status"] == "GRN_DONE" and by["MRB-00001"]["grn_number"] == "RGRN-20261202-0001" and by["MRB-00001"]["weight_kg"] == "125.5000"
     assert by["MRB-00002"]["grn_status"] == "AWAITING_GRN" and by["MRB-00002"]["grn_number"] is None

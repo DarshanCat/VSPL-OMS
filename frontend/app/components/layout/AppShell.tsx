@@ -28,7 +28,6 @@ import {
   Factory,
   Sparkles,
   CheckSquare,
-  Shuffle,
   Users as UsersIcon,
   Building2,
   CalendarClock,
@@ -330,16 +329,6 @@ const NAV_GROUPS: NavGroup[] = [
         icon: <AlertOctagon className="h-4 w-4 text-rose-500" />,
         roles: ["admin", "planner", "ceo"],
         badge: "New",
-      },
-      {
-        name: "Conversion Module",
-        href: "/planning/conversion",
-        icon: <ArrowRightLeft className="h-4 w-4 text-indigo-500" />,
-      },
-      {
-        name: "Conversion Part Mapping",
-        href: "/planning/conversion-mapping",
-        icon: <Shuffle className="h-4 w-4 text-indigo-500" />,
       },
       {
         name: "Rejection Tracking",

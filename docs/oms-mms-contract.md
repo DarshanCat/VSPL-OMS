@@ -1,4 +1,4 @@
-# OMS <-> MMS rejected material (contract, steps 1 and 2)
+# OMS <-> MMS rejected material (contract, steps 1 to 3)
 
 Status: built and tested locally, not deployed. Both sides are OFF by default.
 Systems: OMS (project `vspl-oms-510015`) calls MMS (project `vspl-mms-prod`). Narrow message, no shared database, no shared password.
@@ -108,3 +108,51 @@ MMS **OMS Rejections**: summary cards, filter (All / Awaiting GRN / GRN done), s
 GRN number, counted pieces and weight, whether OMS has been told, and a **Create GRN** button for Stores.
 OMS **Rejection Stock**: read-only list with the same lots, "Sent to MMS", "Awaiting GRN / GRN done", GRN number, counted pieces (and how many short), weight and date.
 Refreshes itself every 30 seconds.
+
+---
+
+# Step 3: Planner decision (conversion or melting) and melting stock
+
+## Flow
+1. OMS notice -> Stores books the rejection GRN in MMS (counted pieces and weight) -> OMS shows "GRN done" (step 2).
+2. In OMS **Rejection Stock** the **Planner** (Admin, Planner or CEO) presses **Decide** on a lot whose GRN is done. One decision per lot; it is final.
+   - **Conversion:** the counted pieces become a new work order in OMS. The Planner enters the conversion type (different part / same part), the
+     destination part (only parts approved in **Conversion Part Mapping**), the destination OAR, the entry stage, the conversion work order name and a reason.
+   - **Melting:** nothing to enter. The lot goes to MMS stock.
+3. OMS sends the decision to MMS (`POST {MMS}/api/v1/oms-notices/decision`, outbox with Resend). MMS shows it on **OMS Rejections**.
+4. **Melting** only: MMS adds the lot's weight to stock (below). Stores sees it in **Live Inventory Ledger** and issues it to a department with a normal
+   **Material Issue** slip (direct issue), which writes the matching negative entry.
+
+## Conversion (OMS)
+Uses the EXISTING Rejection Tracking disposition (`RejectionService.create_disposition`, action CONVERT_PART or SAME_PART). That is the one place that records what
+happened to rejected pieces, so nothing is counted twice:
+* the new work order is created WITHOUT touching live WIP (rejected pieces are never WIP);
+* the destination part must have an ACTIVE Conversion Part Mapping from the source part;
+* the pieces (the counted quantity) are consumed from the lot's Rejection Tracking record; if that record does not have that many pieces left the decision is refused;
+* decision + work order + consumed pieces are saved together or not at all.
+
+## Melting (OMS and MMS)
+* OMS also records a SCRAP disposition marked SENT_FOR_MELTING (destination "MMS Stores - rejected castings for melting") on the matching Rejection Tracking record, and closes it when no
+  pieces are left. If no record has the pieces left, only the decision is saved (the screen says so).
+* MMS adds ONE positive stock ledger entry (movement INTERNAL_INWARD, source document type `OMS_REJECTION`, in KG, strictly the weight Stores booked) to the item named by
+  `OMS_MELTING_ITEM_CODE`, exactly like Return to Store does. A lot is posted at most once (unique per GRN). The ledger reason carries OMS lot, work order, part, heat and pieces.
+* All or nothing: if the item is not configured / inactive / not in KG, MMS refuses the decision (503 / 409), saves nothing, and OMS keeps it queued until fixed.
+* The item (default name "Rejected Castings for Melting", Foundry, Raw Material, KG) must be created through the normal item master process; its permanent code goes in
+  `OMS_MELTING_ITEM_CODE`. For a demo database: `python -m app.maintenance.ensure_melting_item` (follows the Nomenclature Standard).
+
+## MMS decision call
+`POST {MMS}/api/v1/oms-notices/decision` (OMS service account). Body: `mrb_id`, `decision` (CONVERSION | MELTING), `decided_by`, `decided_at`, optional `conversion_wo_number`,
+`destination_part_number`, `remarks`. Answers: 201 stored, 200 already stored (safe to resend), 404 unknown lot, 409 GRN not booked yet / a different decision already stored,
+503 melting item not configured (nothing saved), 401 bad token.
+
+## OMS endpoints (Admin, Planner, CEO)
+`GET /api/v1/rejection-stock` (now with decision fields and `can_decide`), `GET /api/v1/rejection-stock/{mrb_id}/options`, `POST /api/v1/rejection-stock/{mrb_id}/decision`,
+`POST /api/v1/rejection-stock/resend`.
+
+## Screens
+OMS Rejection Stock has three tabs: **Rejected Lots** (with the Decision column and dialog), **Work Order Conversion** (the former Conversion Module, unchanged) and
+**Conversion Part Mapping** (the former Part Mapping screen, unchanged). The two old menu entries are gone; their old addresses open the matching tab.
+MMS OMS Rejections shows each lot's decision, and for melting lots the kg now in stock with the item and ledger entry number.
+
+## Database
+OMS: new table `rejection_lot_decisions` (create_all). MMS: migration `019_oms_rejection_decisions` (tables `oms_rejection_decisions`, `oms_melting_stock`). No existing table or column is altered.

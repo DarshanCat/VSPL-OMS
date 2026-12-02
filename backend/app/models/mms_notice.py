@@ -45,3 +45,32 @@ class MmsRejectionGrn(Base):
     created_by = Column(String(100), nullable=True)             # MMS user id
     mms_created_at = Column(DateTime(timezone=True), nullable=True)
     received_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class RejectionLotDecision(Base):
+    """The Planner's decision for a rejected lot: CONVERSION (a new work order is created from the pieces, through the existing
+    Rejection Tracking disposition) or MELTING (the lot goes to MMS stock as rejected material for melting). One per lot, never
+    changed. The decision is saved here first and then sent to MMS (mms_status PENDING -> SENT) so an MMS outage never loses it."""
+    __tablename__ = "rejection_lot_decisions"
+
+    id = Column(GUID, primary_key=True, default=uuid.uuid4)
+    mrb_id = Column(GUID, ForeignKey("mrb_reviews.id"), nullable=False, unique=True, index=True)
+    decision = Column(String(12), nullable=False)                    # CONVERSION / MELTING
+    pieces = Column(Integer, nullable=False)                         # pieces Stores counted (the GRN)
+    decided_by_id = Column(GUID, ForeignKey("users.id"), nullable=True)
+    decided_by_name = Column(String(200), nullable=True)
+    decided_at = Column(DateTime(timezone=True), server_default=func.now())
+    remarks = Column(String(1000), nullable=True)
+    # CONVERSION only
+    conversion_type = Column(String(12), nullable=True)              # CONVERT_PART / SAME_PART
+    conversion_wo_number = Column(String(100), nullable=True)
+    destination_oar_number = Column(String(100), nullable=True)
+    destination_part_number = Column(String(100), nullable=True)
+    entry_stage = Column(String(20), nullable=True)
+    nc_number = Column(String(50), nullable=True)                    # Rejection Tracking record the pieces were taken from
+    tracking_note = Column(String(300), nullable=True)               # what happened in Rejection Tracking
+    # delivery to MMS (outbox)
+    mms_status = Column(String(10), default="PENDING", nullable=False, index=True)   # PENDING / SENT
+    mms_attempts = Column(Integer, default=0, nullable=False)
+    mms_error = Column(String(500), nullable=True)
+    mms_sent_at = Column(DateTime(timezone=True), nullable=True)
