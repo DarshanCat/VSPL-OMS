@@ -57,6 +57,9 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  [OK] Container image built and pushed to Artifact Registry.`n" -ForegroundColor Green
 
 # 4. Deploy Revision to Cloud Run
+# NOTE: --update-* (not --set-*) so switches and secrets set outside this script are never dropped.
+# The two switches (VENDOR_TRIPS_ENABLED, SETUP_PLANNING_ENABLED) hide Vendor Tracking / Planning & Scheduling when missing;
+# the DC_* values keep the DC Software link on. See docs/production-deployment.md.
 Write-Host "[3/4] Deploying new revision to Cloud Run..." -ForegroundColor Yellow
 gcloud run deploy $SERVICE_NAME `
     --image $IMAGE_URI `
@@ -65,8 +68,8 @@ gcloud run deploy $SERVICE_NAME `
     --project $PROJECT_ID `
     --service-account $SERVICE_ACCOUNT `
     --add-cloudsql-instances $CLOUDSQL_INSTANCE `
-    --set-env-vars "ENVIRONMENT=production,CORS_ORIGINS=*,BOOTSTRAP_ADMIN_EMAIL=aravind.gurudev@vijayspheroidals.com,BOOTSTRAP_ADMIN_NAME=Aravind Gurudev" `
-    --set-secrets "DATABASE_URL=VSPL_DATABASE_URL:latest,SECRET_KEY=VSPL_SECRET_KEY:latest,BOOTSTRAP_ADMIN_PASSWORD=VSPL_ADMIN_PASSWORD:latest" `
+    --update-env-vars "ENVIRONMENT=production,CORS_ORIGINS=*,BOOTSTRAP_ADMIN_EMAIL=aravind.gurudev@vijayspheroidals.com,BOOTSTRAP_ADMIN_NAME=Aravind Gurudev,VENDOR_TRIPS_ENABLED=true,SETUP_PLANNING_ENABLED=true,DC_API_URL=https://dc.vijayspheroidals.in,DC_INTEGRATION_ENABLED=true" `
+    --update-secrets "DATABASE_URL=VSPL_DATABASE_URL:latest,SECRET_KEY=VSPL_SECRET_KEY:latest,BOOTSTRAP_ADMIN_PASSWORD=VSPL_ADMIN_PASSWORD:latest,DC_API_TOKEN=DC_OMS_INTEGRATION_TOKEN:latest,DC_INBOUND_TOKEN=OMS_DC_INBOUND_TOKEN:latest" `
     --port 8080 `
     --cpu 1 `
     --memory 1Gi `
