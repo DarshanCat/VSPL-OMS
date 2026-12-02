@@ -194,8 +194,10 @@ def build_route_card(db: Session, wo_identifier: str) -> Optional[Dict[str, Any]
         "customer_part_number": resolve_order_customer_part_number(db, order),
         "tool_assembly_description": part.description if part is not None else None,
         "internal_grade": part.grade if part is not None else None,
-        "fg_qty": int(order.po_qty) if order is not None and order.po_qty is not None else int(wo.physical_wo_qty or 0),
-        "rc_qty": int(wo.physical_wo_qty or 0) if released else None,
+        # The route card is released for the work order's own quantity, and only finished goods (FG) are tracked:
+        # FG Qty is that released quantity (not the whole OAR), and RC Qty is not used for now (printed as NA).
+        "fg_qty": int(wo.physical_wo_qty or 0),
+        "rc_qty": None,
         "wo_qty": int(wo.physical_wo_qty or 0),
         "heat_numbers": heats,
         "setup_number": setup_number,
