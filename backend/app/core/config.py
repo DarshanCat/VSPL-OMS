@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     # Off = today's behaviour: no screen, no outbound call, and the inbound endpoints answer 503.
     DC_INTEGRATION_ENABLED: bool = False
     DC_INBOUND_TOKEN: str = ""    # the x-dc-token header on every call DC Software makes into OMS
+    # OMS -> MMS rejected-material notices (docs/oms-mms-contract.md). Off = nothing is queued or sent.
+    # OMS signs in to MMS as its own Google service account (ID token for MMS_API_AUDIENCE); no shared passwords.
+    MMS_INTEGRATION_ENABLED: bool = False
+    MMS_API_URL: str = ""         # e.g. https://mms.vijayspheroidals.in
+    MMS_API_AUDIENCE: str = ""    # token audience; defaults to MMS_API_URL
+    MMS_API_TIMEOUT_SECONDS: float = 8.0
+    # MMS -> OMS (rejection GRN status): MMS signs in as its own Google service account. OMS accepts the call only when the
+    # token's audience is MMS_INBOUND_AUDIENCE (OMS's own public URL) and its verified e-mail is MMS_CALLER_EMAIL.
+    MMS_CALLER_EMAIL: str = ""
+    MMS_INBOUND_AUDIENCE: str = ""
     # Vendor trips (docs/vendor-trips-architecture.md). Off = today's behaviour for NEW vendor
     # entries; trips already created are always understood by the recompute either way.
     VENDOR_TRIPS_ENABLED: bool = False

@@ -87,3 +87,4 @@ __all__ = [
 
 from app.models.vendor import VendorDispatch, VendorTripReturn  # noqa: F401  (registered for the DC intent foreign keys)
 from app.models.dc_intent import VendorDispatchIntent, DcIntegrationEvent, DcIntentReview, DcOutboundEvent  # noqa: F401
+from app.models.mms_notice import MmsRejectionNotice, MmsRejectionGrn  # noqa: F401
