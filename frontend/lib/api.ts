@@ -351,10 +351,6 @@ export async function updateRejectionType(payload: { id: string; name?: string; 
   return data;
 }
 
-export async function deleteRejectionType(id: string): Promise<void> {
-  await api.delete(`/api/v1/rejection/types/${id}`);
-}
-
 // Roles & Responsibilities (read-only reference)
 export interface RoleInfo {
   role: string;

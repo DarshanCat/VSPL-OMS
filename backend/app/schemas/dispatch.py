@@ -22,6 +22,7 @@ class DispatchQueueItem(BaseModel):
     already_dispatched_qty: int
     status: str
     unit_price: float = 0.0
+    po_matched: bool = True  # False for a schedule OAR still waiting for its PO
 
 class DispatchRequest(BaseModel):
     wo_number: str

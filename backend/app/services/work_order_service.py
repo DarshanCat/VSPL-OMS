@@ -2,8 +2,8 @@ import math
 import uuid
 from typing import List, Optional
 from datetime import datetime, date
-from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_, cast, String, nullslast
+from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy import or_, cast, String, nullslast, func
 from app.models.work_order import WorkOrder, WORoute, WOStatus, WorkOrderOARAllocation
 from app.models.production_movement import ProductionMovement, StageWIP
 from app.models.production import ProductionUpdate
@@ -307,32 +307,50 @@ class WorkOrderService:
             s_raw = search.strip()
             # Normalize WO formats: "WO 18056", "wo18056", "18056", "WO-18056" -> match all variants
             m = re.match(r'^(?:wo[\s\-]*)?(\d+)$', s_raw, re.IGNORECASE)
-            wo_variants = [f"%{s_raw}%"]
+            exact_wo_numbers = {s_raw.upper()}
             if m:
-                digits = m.group(1)
-                wo_variants.append(f"%WO-{digits}%")
-                wo_variants.append(f"%{digits}%")
+                exact_wo_numbers.add(f"WO-{m.group(1)}")
 
-            wo_conds = [WorkOrder.wo_number.ilike(v) for v in set(wo_variants)]
-
-            query = query.filter(
-                or_(
+            # 1) A full WO number (WO-18266, 18266, wo 18266) shows that Work Order, not every record that
+            #    merely contains those digits. 2) A full batch / heat number (11202617) shows the Work Orders of
+            #    that batch. Only when neither matches do we fall back to the broad search below.
+            exact_wo = db.query(WorkOrder.id).filter(func.upper(WorkOrder.wo_number).in_(exact_wo_numbers)).first()
+            exact_heat = None if exact_wo else db.query(WorkOrder.id).filter(func.upper(WorkOrder.heat_number) == s_raw.upper()).first()
+            if exact_wo:
+                query = query.filter(func.upper(WorkOrder.wo_number).in_(exact_wo_numbers))
+            elif exact_heat:
+                query = query.filter(func.upper(WorkOrder.heat_number) == s_raw.upper())
+            else:
+                looks_like_date = bool(re.search(r'\d{4}-\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}', s_raw))
+                wo_variants = {f"%{s_raw}%"}
+                if m:
+                    wo_variants.add(f"%WO-{m.group(1)}%")
+                wo_conds = [WorkOrder.wo_number.ilike(v) for v in wo_variants]
+                text_conds = [
                     *wo_conds,
+                    WorkOrder.heat_number.ilike(f"%{s_raw}%"),
                     Order.oar_number.ilike(f"%{s_raw}%"),
                     Customer.customer_code.ilike(f"%{s_raw}%"),
                     Customer.name.ilike(f"%{s_raw}%"),
                     Part.part_number.ilike(f"%{s_raw}%"),
                     Order.customer_po.ilike(f"%{s_raw}%"),
-                    cast(WorkOrder.created_at, String).ilike(f"%{s_raw}%"),
-                    cast(WorkOrder.release_date, String).ilike(f"%{s_raw}%"),
-                    cast(Order.delivery_date, String).ilike(f"%{s_raw}%"),
-                    WorkOrder.oar_allocations.any(
+                ]
+                if looks_like_date:
+                    text_conds += [
+                        cast(WorkOrder.created_at, String).ilike(f"%{s_raw}%"),
+                        cast(WorkOrder.release_date, String).ilike(f"%{s_raw}%"),
+                        cast(Order.delivery_date, String).ilike(f"%{s_raw}%"),
+                    ]
+                query = query.filter(
+                    or_(
+                        *text_conds,
+                        WorkOrder.oar_allocations.any(
                         WorkOrderOARAllocation.order.has(
-                            or_(Order.oar_number.ilike(f"%{s_raw}%"), Order.customer_po.ilike(f"%{s_raw}%"))
-                        )
-                    ),
+                                or_(Order.oar_number.ilike(f"%{s_raw}%"), Order.customer_po.ilike(f"%{s_raw}%"))
+                            )
+                        ),
+                    )
                 )
-            )
 
         if stage:
             query = query.filter(WorkOrder.current_stage == stage.upper())
@@ -437,7 +455,38 @@ class WorkOrderService:
         else:
             query = query.order_by(WorkOrder.created_at.desc())
 
-        wos = query.offset(offset).limit(limit).all()
+        wos = (
+            query.options(
+                selectinload(WorkOrder.order).selectinload(Order.customer),
+                selectinload(WorkOrder.order).selectinload(Order.part),
+                selectinload(WorkOrder.order).selectinload(Order.po_line).selectinload(POLine.po),
+            )
+            .offset(offset).limit(limit).all()
+        )
+
+        # Prefetch what the loop below needs for every row at once (routes, WIP, merged-OAR allocations).
+        from collections import defaultdict
+        _ids = [w.id for w in wos]
+        _routes_by_wo = defaultdict(list)
+        _wip_by_wo_stage = {}
+        _allocs_by_wo = defaultdict(list)
+        if _ids:
+            for r in db.query(WORoute).filter(WORoute.work_order_id.in_(_ids)).order_by(WORoute.sequence).all():
+                _routes_by_wo[r.work_order_id].append(r)
+            for sw in db.query(StageWIP).filter(StageWIP.work_order_id.in_(_ids)).all():
+                _wip_by_wo_stage.setdefault((sw.work_order_id, sw.stage), sw)
+            for a in db.query(WorkOrderOARAllocation).options(selectinload(WorkOrderOARAllocation.order)).filter(
+                WorkOrderOARAllocation.work_order_id.in_(_ids)
+            ).all():
+                _allocs_by_wo[a.work_order_id].append(a)
+        for _lst in _allocs_by_wo.values():
+            if len(_lst) > 1:
+                _lst.sort(key=lambda a: (
+                    (a.order.delivery_date if (a.order and a.order.delivery_date) else date.max),
+                    (a.order.created_at if (a.order and a.order.created_at) else datetime.min),
+                    str(a.order_id),
+                ))
+        _cpn_by_order = {}
 
         # Batch lookup PO dates from POMaster
         po_keys = set()
@@ -484,7 +533,7 @@ class WorkOrderService:
 
         for wo in wos:
             order = wo.order
-            routes = db.query(WORoute).filter(WORoute.work_order_id == wo.id).order_by(WORoute.sequence).all()
+            routes = _routes_by_wo.get(wo.id, [])
             route_stages = [r.stage for r in routes] if routes else STANDARD_STAGES
             
             cur_stage = wo.current_stage if wo.current_stage else route_stages[0]
@@ -495,10 +544,7 @@ class WorkOrderService:
                     next_stage = route_stages[c_idx + 1]
 
             # Available WIP at current stage
-            cur_wip_rec = db.query(StageWIP).filter(
-                StageWIP.work_order_id == wo.id,
-                StageWIP.stage == cur_stage
-            ).first()
+            cur_wip_rec = _wip_by_wo_stage.get((wo.id, cur_stage))
             avail_wip = cur_wip_rec.available_wip if cur_wip_rec else (wo.physical_wo_qty if cur_stage == route_stages[0] else 0)
 
             risk = calculate_delivery_risk(order.delivery_date if order else None, cur_stage, wo.status.value, route_stages)
@@ -525,7 +571,7 @@ class WorkOrderService:
             is_rel = bool(wo.released_by or wo.release_date or wo.status in (WOStatus.RELEASED, WOStatus.IN_PRODUCTION, WOStatus.DISPATCHED, WOStatus.CLOSED))
             ready_prod = bool(is_rel or rel_status in ("RELEASED", "AWAITING_WO_RELEASE") or wo.status in (WOStatus.OPEN, WOStatus.PLANNED))
 
-            allocs = get_wo_oar_allocations(db, wo)
+            allocs = _allocs_by_wo.get(wo.id, [])
             is_merged_wo = len(allocs) > 1
             merged_oar_items = [
                 MergedOARAllocationOut(
@@ -565,7 +611,11 @@ class WorkOrderService:
                 source_type=src_type,
                 po_coverage_status=po_cov_status,
                 part_number=order.part.part_number if (order and order.part) else "N/A",
-                customer_part_number=resolve_order_customer_part_number(db, order),
+                customer_part_number=(
+                    _cpn_by_order[order.id] if (order and order.id in _cpn_by_order)
+                    else _cpn_by_order.setdefault(order.id, resolve_order_customer_part_number(db, order)) if order
+                    else None
+                ),
                 part_name=order.part.description if (order and order.part) else None,
                 grade=order.part.grade if (order and order.part) else None,
                 order_qty=display_order_qty,

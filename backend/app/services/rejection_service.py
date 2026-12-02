@@ -147,22 +147,6 @@ class RejectionTypeService:
         db.refresh(rt)
         return _rejection_type_out(rt)
 
-    @staticmethod
-    def delete_type(db: Session, type_id: str, current_user: Optional[User] = None) -> None:
-        rt = db.query(RejectionType).filter(RejectionType.id == type_id).first()
-        if not rt:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Rejection Type not found.")
-        code = rt.code
-        name = rt.name
-        db.delete(rt)
-        actor = current_user.full_name if current_user else "System"
-        db.add(AuditLog(
-            user_id=current_user.id if current_user else None, user_name=actor,
-            action="REJECTION_TYPE_DELETED", entity="RejectionType", entity_id=code,
-            old_value=f"Code: {code}, Name: {name}"
-        ))
-        db.commit()
-
 
 class RejectionService:
     @staticmethod

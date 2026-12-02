@@ -308,6 +308,9 @@ class MatchCandidate(BaseModel):
     oar_number: Optional[str] = None
     quantity_match: str  # "EXACT" | "PO_BELOW_SCHEDULE" | "PO_ABOVE_SCHEDULE"
     mismatch_message: Optional[str] = None
+    remaining_qty: Optional[int] = None  # schedule qty still awaiting a PO
+    po_line_available_qty: Optional[int] = None  # PO line qty not yet used by an OAR
+    match_qty: Optional[int] = None  # what a match would link right now
 
 
 class DuplicateCheckResult(BaseModel):
@@ -323,6 +326,9 @@ class MatchConfirmRequest(BaseModel):
         False,
         description="Must be true to proceed when quantities differ. Exact matches never need this.",
     )
+    match_qty: Optional[int] = Field(
+        None, description="Pieces to match. Defaults to the smaller of schedule-remaining and PO-line-unused.",
+    )
 
 
 class MatchConfirmResponse(BaseModel):
@@ -332,6 +338,9 @@ class MatchConfirmResponse(BaseModel):
     po_number: str
     quantity_match: str
     message: str
+    matched_qty: Optional[int] = None
+    remaining_qty: Optional[int] = None
+    new_oar_number: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

@@ -54,6 +54,7 @@ class DispatchService:
                     cust_part_no = order.part.description or None
             order_qty = wo.physical_wo_qty if wo else 0
             oar_number = order.oar_number if order else None
+            po_matched = not (order is not None and (order.source_type or "po") == "schedule" and order.po_line_id is None)
 
             # Resolve unit price from order po_line or POMaster
             unit_price = 0.0
@@ -84,7 +85,8 @@ class DispatchService:
                 ready_for_dispatch_qty=pr.ready_for_dispatch_qty,
                 already_dispatched_qty=pr.dispatched_qty,
                 status=pr.status,
-                unit_price=unit_price
+                unit_price=unit_price,
+                po_matched=po_matched
             ))
         return results
 
@@ -124,6 +126,16 @@ class DispatchService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Work Order '{req.wo_number}' not found."
+            )
+
+        # A schedule-based order is demand without a customer PO. It must be matched to the real PO
+        # (PO Matching) before anything is dispatched or invoiced against it.
+        wo_order = wo.order
+        if wo_order is not None and (wo_order.source_type or "po") == "schedule" and wo_order.po_line_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(f"OAR '{wo_order.oar_number}' is schedule-based and not matched to a customer PO yet. "
+                        f"Match the PO in PO Matching before dispatching WO '{req.wo_number}'."),
             )
 
         packing_rec = db.query(PackingRecord).filter(PackingRecord.work_order_id == wo.id).with_for_update().first()

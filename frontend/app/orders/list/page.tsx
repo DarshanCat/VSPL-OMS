@@ -920,6 +920,13 @@ export default function OarWoListPage() {
                                                 <ArrowRight className="h-2.5 w-2.5" />
                                               </Link>
                                               <Link
+                                                href={`/planning/route-card/${encodeURIComponent(wo.wo_number)}`}
+                                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100"
+                                                title="Open the printable route card (A4 portrait)"
+                                              >
+                                                <span>Route Card / Print</span>
+                                              </Link>
+                                              <Link
                                                 href={`/production/tracking?wo=${wo.wo_number}`}
                                                 className="inline-flex items-center gap-1 text-blue-600 hover:underline font-bold text-[10px]"
                                               >

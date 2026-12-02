@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { AppShell } from "@/app/components/layout/AppShell";
-import { getRejectionTypes, createRejectionType, updateRejectionType, deleteRejectionType, MasterRejectionType } from "@/lib/api";
+import { getRejectionTypes, createRejectionType, updateRejectionType, MasterRejectionType } from "@/lib/api";
 import { AlertOctagon, AlertTriangle, Search } from "lucide-react";
 
 export default function RejectionTypeMasterPage() {
@@ -59,21 +59,6 @@ export default function RejectionTypeMasterPage() {
       await loadTypes();
     } catch (err: any) {
       setListError(err?.response?.data?.detail || "Could not update rejection type.");
-    } finally {
-      setRowBusy(null);
-    }
-  }
-
-  async function handleDelete(t: MasterRejectionType) {
-    if (!window.confirm(`Are you sure you want to permanently delete rejection type "${t.name}" (${t.code})?`)) {
-      return;
-    }
-    setRowBusy(t.id);
-    try {
-      await deleteRejectionType(t.id);
-      await loadTypes();
-    } catch (err: any) {
-      setListError(err?.response?.data?.detail || "Could not delete rejection type.");
     } finally {
       setRowBusy(null);
     }
@@ -177,16 +162,10 @@ export default function RejectionTypeMasterPage() {
                       </span>
                     </td>
                     <td className="px-4 py-2 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button type="button" disabled={rowBusy === t.id} onClick={() => handleToggleActive(t)}
-                          className="rounded-lg bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors">
-                          {t.is_active ? "Deactivate" : "Activate"}
-                        </button>
-                        <button type="button" disabled={rowBusy === t.id} onClick={() => handleDelete(t)}
-                          className="rounded-lg bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-50 transition-colors">
-                          Delete
-                        </button>
-                      </div>
+                      <button type="button" disabled={rowBusy === t.id} onClick={() => handleToggleActive(t)}
+                        className="rounded-lg bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors">
+                        {t.is_active ? "Deactivate" : "Activate"}
+                      </button>
                     </td>
                   </tr>
                 ))}

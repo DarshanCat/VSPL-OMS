@@ -36,6 +36,7 @@ import { AppShell } from "@/app/components/layout/AppShell";
 import { Badge, getRAGVariant } from "@/app/components/ui/Badge";
 import { getWorkOrders, deleteWorkOrder, WorkOrderListItem } from "@/lib/api";
 import { EditWorkOrderModal } from "@/app/components/planning/EditWorkOrderModal";
+import { BatchActions } from "@/app/components/planning/BatchActions";
 
 function formatDate(dateStr?: string | null): string {
   if (!dateStr) return "—";
@@ -133,6 +134,18 @@ function WOReleaseSearchContent() {
   const [workOrders, setWorkOrders] = useState<WorkOrderListItem[]>([]);
   const [exporting, setExporting] = useState<boolean>(false);
   const [copiedWo, setCopiedWo] = useState<string | null>(null);
+  // Work orders ticked for the batch buttons (print route cards / push to setup)
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const toggleSel = (n: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(n)) next.delete(n); else next.add(n);
+      return next;
+    });
+  const selBox = (n: string) => (
+    <input type="checkbox" className="h-4 w-4 mr-2 align-middle accent-blue-600 cursor-pointer" checked={selected.has(n)}
+      onChange={() => toggleSel(n)} aria-label={`Select ${n}`} />
+  );
   const [editingWO, setEditingWO] = useState<WorkOrderListItem | null>(null);
   const [editSuccessMsg, setEditSuccessMsg] = useState<string>("");
   const [deletingWoNumber, setDeletingWoNumber] = useState<string | null>(null);
@@ -830,6 +843,16 @@ function WOReleaseSearchContent() {
           </div>
         )}
 
+        {!loading && (
+          <BatchActions
+            workOrders={workOrders}
+            searchText={debouncedSearch}
+            selected={selected}
+            onSelectAll={() => setSelected(new Set(workOrders.map((w) => w.wo_number)))}
+            onClear={() => setSelected(new Set())}
+          />
+        )}
+
         {/* Content Area */}
         {loading ? (
           <div className="py-20 text-center bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800">
@@ -970,6 +993,7 @@ function WOReleaseSearchContent() {
                         {/* Column 1: WO & Release Status */}
                         <div className="space-y-1.5 min-w-[240px]">
                           <div className="flex items-center gap-2 flex-wrap">
+                            {selBox(wo.wo_number)}
                             <span className="font-mono font-black text-base text-zinc-900 dark:text-zinc-100 tracking-tight">
                               {wo.wo_number}
                             </span>
@@ -1151,7 +1175,7 @@ function WOReleaseSearchContent() {
                   return (
                     <tr key={wo.id} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40">
                       <td className="py-3 px-4 font-mono font-bold text-zinc-900 dark:text-zinc-100">
-                        {wo.wo_number}
+                        {selBox(wo.wo_number)}{wo.wo_number}
                         {wo.heat_number && (
                           <div className="text-[10px] font-mono text-amber-600">Heat: {wo.heat_number}</div>
                         )}
@@ -1260,7 +1284,7 @@ function WOReleaseSearchContent() {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="font-mono font-black text-lg text-zinc-900 dark:text-zinc-100">
-                          {wo.wo_number}
+                          {selBox(wo.wo_number)}{wo.wo_number}
                         </div>
                         <div className="text-xs text-zinc-400">
                           Date: <strong className="text-zinc-600 dark:text-zinc-300">{formatDate(wo.created_at || (wo as any).wo_date)}</strong>

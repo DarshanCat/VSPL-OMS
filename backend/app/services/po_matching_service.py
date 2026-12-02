@@ -46,6 +46,36 @@ def _awaiting_schedules_for(db: Session, customer_id, part_id) -> List[ScheduleM
     )
 
 
+def _active_orders(schedule: ScheduleMaster) -> list:
+    return [o for o in schedule.orders if getattr(o, "status", None) != OrderStatus.REJECT]
+
+
+def schedule_remaining_qty(schedule: ScheduleMaster) -> int:
+    """Quantity of this schedule still waiting for a PO: the scheduled quantity less
+    whatever active OARs have already been linked to a PO line."""
+    matched = sum((o.po_qty or 0) for o in _active_orders(schedule) if o.po_line_id is not None)
+    return max((schedule.scheduled_qty or 0) - matched, 0)
+
+
+def po_line_available_qty(db: Session, po_line: POLine) -> int:
+    """PO line quantity not yet used by an active OAR (so one PO line cannot be matched twice)."""
+    used = sum(
+        (o.po_qty or 0) for o in db.query(Order).filter(Order.po_line_id == po_line.id).all()
+        if getattr(o, "status", None) != OrderStatus.REJECT
+    )
+    return max((po_line.po_qty or 0) - used, 0)
+
+
+def _partial_message(match_type: str, remaining: int, available: int) -> Optional[str]:
+    if match_type == "EXACT":
+        return None
+    if match_type == "PO_BELOW_SCHEDULE":
+        return (f"Quantity mismatch: PO covers {available} of {remaining} -- {remaining - available} will stay "
+                f"awaiting a PO (the OAR is split)")
+    return (f"Quantity mismatch: PO has {available - remaining} more than the {remaining} awaiting a PO -- "
+            f"the extra stays available on the PO line")
+
+
 class POMatchingService:
     @staticmethod
     def check_duplicate(db: Session, customer_code: str, part_number: str) -> DuplicateCheckResult:
@@ -84,16 +114,22 @@ class POMatchingService:
         po = po_line.po
 
         schedules = _awaiting_schedules_for(db, po.customer_id, po_line.part_id)
+        available = po_line_available_qty(db, po_line)
         candidates = []
         for s in schedules:
-            match_type, message = _quantity_match(s.scheduled_qty, po_line.po_qty)
-            active_orders = [o for o in s.orders if getattr(o, "status", None) != OrderStatus.REJECT]
-            linked = active_orders[0] if active_orders else None
+            remaining = schedule_remaining_qty(s)
+            if remaining <= 0:
+                continue
+            match_type, _ = _quantity_match(remaining, available)
+            message = _partial_message(match_type, remaining, available)
+            linked = next(iter(_active_orders(s)), None)
             candidates.append(MatchCandidate(
                 schedule_id=str(s.id), schedule_number=s.schedule_number, part_number=po_line.part.part_number,
                 scheduled_qty=s.scheduled_qty, required_date=s.required_date,
                 oar_number=linked.oar_number if linked else None,
                 quantity_match=match_type, mismatch_message=message,
+                remaining_qty=remaining, po_line_available_qty=available,
+                match_qty=min(remaining, available),
             ))
         return candidates
 
@@ -120,37 +156,105 @@ class POMatchingService:
         if po_line.part_id != schedule.part_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PO line and schedule are for different parts -- cannot match.")
 
-        match_type, mismatch_message = _quantity_match(schedule.scheduled_qty, po_line.po_qty)
+        remaining = schedule_remaining_qty(schedule)
+        available = po_line_available_qty(db, po_line)
+        if remaining <= 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Schedule '{schedule.schedule_number}' has no quantity left awaiting a PO.")
+        if available <= 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"PO '{po.po_number}' line has no unused quantity left -- it is already fully matched to other orders.")
+
+        match_type, _ = _quantity_match(remaining, available)
+        mismatch_message = _partial_message(match_type, remaining, available)
         if match_type != "EXACT" and not req.acknowledge_mismatch:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=mismatch_message + " -- planner must explicitly acknowledge the mismatch to proceed.",
             )
 
-        active_orders = [o for o in schedule.orders if getattr(o, "status", None) != OrderStatus.REJECT]
-        if active_orders:
-            for order in active_orders:
-                order.po_line_id = po_line.id
-                order.customer_po = po.po_number
-                order.oar_po_status = "po_matched"
-            oar_label = ", ".join(o.oar_number for o in active_orders if o.oar_number)
-            first_audit_id = str(active_orders[0].id)
-        else:
-            oar_label = schedule.schedule_number
-            first_audit_id = str(schedule.id)
+        match_qty = req.match_qty if req.match_qty is not None else min(remaining, available)
+        if match_qty <= 0 or match_qty > min(remaining, available):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Match quantity must be between 1 and {min(remaining, available)} (schedule waiting {remaining}, PO line unused {available}).",
+            )
 
-        schedule.po_status = ScheduleStatus.MATCHED
+        from app.services.work_order_service import get_order_allocated_wo_qty
+        unmatched = sorted(
+            (o for o in _active_orders(schedule) if o.po_line_id is None),
+            key=lambda o: (o.created_at is None, o.created_at),
+        )
+        left = match_qty
+        linked_orders, remainder_orders = [], []
+        for order in unmatched:
+            if left <= 0:
+                break
+            take = min(order.po_qty or 0, left)
+            if take <= 0:
+                continue
+            if take < order.po_qty:
+                planned = get_order_allocated_wo_qty(db, order)
+                if planned > take:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(f"Cannot split OAR '{order.oar_number}': {planned} pcs are already planned in Work Orders, "
+                                f"more than the {take} pcs this PO covers. Reduce or delete the Work Orders first, or wait for the rest of the PO."),
+                    )
+                remainder_orders.append(POMatchingService._split_remainder(db, order, order.po_qty - take))
+                order.po_qty = take
+            order.po_line_id = po_line.id
+            order.customer_po = po.po_number
+            order.oar_po_status = "po_matched"
+            linked_orders.append(order)
+            left -= take
 
+        if left > 0:
+            # Demand with no OAR yet: nothing to link, so take it off the schedule so it is not matched twice.
+            old_qty = schedule.scheduled_qty
+            schedule.scheduled_qty = max(old_qty - left, 0)
+            if old_qty:
+                schedule.total_value = round((schedule.total_value or 0.0) * schedule.scheduled_qty / old_qty, 2)
+
+        new_remaining = remaining - match_qty
+        schedule.po_status = ScheduleStatus.MATCHED if new_remaining <= 0 else ScheduleStatus.AWAITING_PO
+
+        oar_label = ", ".join(o.oar_number for o in linked_orders if o.oar_number) or schedule.schedule_number
+        new_oar = ", ".join(o.oar_number for o in remainder_orders if o.oar_number) or None
+        first_audit_id = str(linked_orders[0].id) if linked_orders else str(schedule.id)
         _audit(
             db, current_user, "PO_SCHEDULE_MATCHED", first_audit_id,
-            details=f"schedule={schedule.schedule_number}, po={po.po_number}, po_line={po_line.id}, match={match_type}, linked_oars={oar_label}",
+            details=(f"schedule={schedule.schedule_number}, po={po.po_number}, po_line={po_line.id}, match={match_type}, "
+                     f"matched_qty={match_qty}, schedule_remaining_before={remaining}, schedule_remaining_after={new_remaining}, "
+                     f"po_line_unused_before={available}, linked_oars={oar_label}, new_remainder_oar={new_oar or '-'}"),
         )
         db.commit()
-        for order in active_orders:
+        for order in linked_orders + remainder_orders:
             db.refresh(order)
 
+        if new_remaining > 0:
+            tail = f" {new_remaining} pcs of the schedule are still awaiting a PO" + (f" (new OAR {new_oar})." if new_oar else ".")
+        else:
+            tail = ""
         return MatchConfirmResponse(
             success=True, oar_number=oar_label, schedule_number=schedule.schedule_number,
             po_number=po.po_number, quantity_match=match_type,
-            message=mismatch_message or f"Schedule '{schedule.schedule_number}' matched to PO '{po.po_number}' -- exact quantity match.",
+            message=(f"Matched {match_qty} pcs of schedule '{schedule.schedule_number}' to PO '{po.po_number}'." + tail),
+            matched_qty=match_qty, remaining_qty=new_remaining, new_oar_number=new_oar,
         )
+
+    @staticmethod
+    def _split_remainder(db: Session, order: Order, qty: int) -> Order:
+        """New schedule-based OAR for the part of a schedule OAR that the PO does not cover."""
+        from app.services.oms_integration_service import next_oar_sequence
+        rem = Order(
+            oar_number=next_oar_sequence(db),
+            customer_id=order.customer_id, part_id=order.part_id,
+            customer_po=order.customer_po, po_qty=qty,
+            max_batch_size=order.max_batch_size, delivery_date=order.delivery_date,
+            commitment_date=order.commitment_date, order_type=order.order_type,
+            customer_part_number=order.customer_part_number, fulfilled_from_stock_qty=0,
+            status=order.status, source_type="schedule", po_line_id=None,
+            schedule_id=order.schedule_id, oar_po_status="awaiting_po",
+        )
+        db.add(rem)
+        db.flush()
+        return rem

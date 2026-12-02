@@ -243,7 +243,7 @@ def test_default_seeded_rejection_type_accepted_without_manual_configuration(cli
     op_headers, _ = _auth(test_db, "op.rtseed@vspl.com", UserRole.MACHINE_OPERATOR)
 
     resp = client.post("/api/v1/production/entry", json={
-        "wo_number": "WO-RT-SEED", "stage": "F1", "good_qty": 5, "rejected_quantity": 2, "defect_code": "DEF-SAND-INC"
+        "wo_number": "WO-RT-SEED", "stage": "F1", "good_qty": 5, "rejected_quantity": 2, "defect_code": "DEF-POROSITY"
     }, headers=op_headers)
     assert resp.status_code == 200, resp.text
 
@@ -270,22 +270,3 @@ def test_historical_rejection_records_remain_intact_after_type_deactivation(clie
 
     test_db.refresh(nc)
     assert nc.defect_code == "DEF-HIST"  # never rewritten
-
-
-def test_delete_rejection_type(client, test_db):
-    qa_headers, _ = _auth(test_db, "qa.rt_del@vspl.com", UserRole.QA)
-    op_headers, _ = _auth(test_db, "op.rt_del@vspl.com", UserRole.MACHINE_OPERATOR)
-
-    created = client.post("/api/v1/rejection/types", json={"code": "DEF-TO-DELETE", "name": "Delete Me"}, headers=qa_headers).json()
-    type_id = created["id"]
-
-    # Operators cannot delete
-    del_resp = client.delete(f"/api/v1/rejection/types/{type_id}", headers=op_headers)
-    assert del_resp.status_code == 403
-
-    # QA can delete
-    del_resp = client.delete(f"/api/v1/rejection/types/{type_id}", headers=qa_headers)
-    assert del_resp.status_code == 200
-
-    # Ensure it no longer exists
-    assert test_db.query(RejectionType).filter(RejectionType.id == type_id).first() is None

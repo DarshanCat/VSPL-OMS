@@ -55,17 +55,6 @@ def update_rejection_type(
     of active status."""
     return RejectionTypeService.update_type(db, payload, current_user=user)
 
-
-@router.delete("/types/{type_id}")
-def delete_rejection_type(
-    type_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_roles(*QUALITY_APPROVAL_ROLES))
-):
-    """Permanently delete a Rejection Type (Quality/Admin only)."""
-    RejectionTypeService.delete_type(db, type_id, current_user=user)
-    return {"status": "success", "message": f"Rejection type {type_id} deleted."}
-
 @router.get("/cwo/{wo_number}", response_model=CWODetail)
 def get_cwo_detail(
     wo_number: str,

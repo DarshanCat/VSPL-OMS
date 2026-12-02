@@ -21,54 +21,39 @@ def _is_production() -> bool:
         return True
     return (settings.ENVIRONMENT or "").lower() == "production"
 
-# The authoritative 19 Rejection Types defined for VSPL foundry operations.
+# The same defect codes already used historically across this codebase (the demo
+# NC records seeded below, and the legacy hardcoded frontend dropdown they came
+# from) -- seeding these as the initial Rejection Type master rows means
+# Production Entry's mandatory validation gate (see
+# rejection_service.validate_active_rejection_type) never blocks on an empty,
+# unconfigured master. Quality can still add/edit/deactivate types afterward;
+# this only guarantees a safe, working starting set.
 _DEFAULT_REJECTION_TYPES = [
-    ("DEF-SAND-INC", "Sand Inclusions", "Sand inclusions defect in casting"),
-    ("DEF-SLAG-INC", "Slag Inclusions", "Slag or dross inclusions in metal"),
-    ("DEF-SAND-CUT", "Sand cut", "Sand cut / mould erosion defect"),
-    ("DEF-COLD-SHUT", "Cold Shut", "Cold shut / misrun seam"),
-    ("DEF-CHUNKY-GRAPH", "Chunky Graphite(BP)", "Chunky graphite defect (Break Pin test)"),
-    ("DEF-GRAPH-FLOAT", "Graphite Floatation(BP)", "Graphite floatation defect (Break Pin test)"),
-    ("DEF-SHRINKAGE", "Shrinkage", "Shrinkage cavity / internal shrinkage"),
-    ("DEF-SHORT-POUR", "Short Pouring", "Short pouring / incomplete mould fill"),
-    ("DEF-SURF-CRACKS", "Surface defects - Cracks", "Surface defects - thermal or stress cracks"),
-    ("DEF-INTERNAL-UT", "Internal Defect(UT)", "Internal defect detected via Ultrasonic Testing"),
-    ("DEF-SURF-POROSITY", "Surface defects - Porosity", "Surface defects - gas or pinhole porosity"),
-    ("DEF-BLOWHOLES", "Blow holes", "Subsurface or surface blow holes"),
-    ("DEF-PINHOLES", "Pin Holes", "Gas pin holes defect"),
-    ("DEF-DIM-ISSUES", "Dimensional Issues", "Dimensional out of tolerance / drawing specification"),
-    ("DEF-TEST-HARDNESS", "Test fail - Hardness", "Hardness test failure (out of range)"),
-    ("DEF-TEST-MICRO", "Test fail - Micro", "Microstructure inspection failure (nodularity/matrix)"),
-    ("DEF-TEST-MECH", "Test Fail - Mechanical", "Mechanical test failure (tensile/yield/elongation)"),
-    ("DEF-TEST-CHEM", "Test Fail - Chemical", "Chemical composition spectrometry failure"),
-    ("DEF-OTHERS", "Others", "Other miscellaneous defects"),
+    ("DEF-POROSITY", "Porosity", "Gas/shrinkage cavity"),
+    ("DEF-DIM-OUT", "Dimensional Out of Spec", "Dimensional out of specification"),
+    ("DEF-SURFACE", "Surface Defect", "Surface roughness/blemish"),
+    ("DEF-CRACK", "Crack", "Thermal/handling crack"),
+    ("DEF-HARDNESS", "Hardness Mismatch", "Hardness out of spec"),
+    ("DEF-INCLUSION", "Inclusion", "Slag/sand particle inclusion"),
+    ("DEF-BLOWHOLE", "Blowhole", "Casting blowhole defect"),
+    ("DEF-CMM-OUT", "CMM Out of Tolerance", "Final inspection (CMM) dimensional failure"),
+    ("DEF-SURF-BLOW", "Surface Blow", "Surface blow defect"),
 ]
 
 def _seed_default_rejection_types(db: Session) -> None:
-    """Sync the Rejection Type Master to the authoritative 19-defect catalog.
-    Removes legacy defect codes and ensures all 19 current types exist and are active.
-    Runs on every environment startup (production & dev) so the master remains
-    in sync without requiring manual database intervention.
-    """
-    new_codes = {item[0] for item in _DEFAULT_REJECTION_TYPES}
-    
-    # 1. Purge obsolete / legacy default rejection types not in the new master
-    legacy_rows = db.query(RejectionType).filter(~RejectionType.code.in_(new_codes)).all()
-    for row in legacy_rows:
-        db.delete(row)
-    
-    # 2. Upsert the authoritative 19 rejection types
+    """Additive/idempotent: a no-op the moment any RejectionType row exists (so
+    Quality's own edits/additions/deactivations are never touched or reset).
+    Runs in EVERY environment, including production -- unlike the demo Users/
+    Orders/WorkOrders seeded below, this is real master data every deployment
+    needs for Production Entry's rejection validation to function at all, not a
+    dev/UAT-only convenience."""
+    if db.query(RejectionType).first():
+        return
     for code, name, description in _DEFAULT_REJECTION_TYPES:
-        existing = db.query(RejectionType).filter(RejectionType.code == code).first()
-        if existing:
-            existing.name = name
-            existing.description = description
-            existing.is_active = True
-        else:
-            db.add(RejectionType(
-                code=code, name=name, description=description, is_active=True,
-                created_by="system:seed", updated_by="system:seed",
-            ))
+        db.add(RejectionType(
+            code=code, name=name, description=description, is_active=True,
+            created_by="system:seed", updated_by="system:seed",
+        ))
     db.flush()
 
 _DEFAULT_MACHINES = [
