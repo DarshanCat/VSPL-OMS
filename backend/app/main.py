@@ -15,7 +15,7 @@ from app.api.v1 import (
     auth, oms, production, work_orders, packing,
     dispatch, operations, dashboard, reports, ai, admin, analytics, rejection,
     conversion_mapping, users, migration, masters, po_matching, roles, continuous_casting,
-    mrb, vendor, bsr_stock, planning, activity_log, accounts, subcontract, setup_planning, sales_report, dc_link, mms_link, rejection_stock
+    mrb, vendor, bsr_stock, planning, activity_log, accounts, subcontract, setup_planning, sales_report, dc_link, mms_link, rejection_stock, mms_conversion
 )
 from app.services.seed_service import seed_database_if_empty
 
@@ -128,6 +128,7 @@ app.include_router(dc_link.inbound)
 app.include_router(mms_link.router)
 app.include_router(mms_link.inbound)
 app.include_router(rejection_stock.router)
+app.include_router(mms_conversion.router)
 
 @app.get("/health")
 def health():

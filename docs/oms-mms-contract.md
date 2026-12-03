@@ -156,3 +156,33 @@ MMS OMS Rejections shows each lot's decision, and for melting lots the kg now in
 
 ## Database
 OMS: new table `rejection_lot_decisions` (create_all). MMS: migration `019_oms_rejection_decisions` (tables `oms_rejection_decisions`, `oms_melting_stock`). No existing table or column is altered.
+
+
+---
+
+# Conversion material (bought-in blocks / profiles, counted in pieces)
+
+Not rejected material. Stores receives it on a normal GRN in MMS (quantity in pieces, optional weight in kg on the line). Management marks the
+item as **conversion material** in Item Master and types the **OMS part number** (the link between the two systems). Only flagged items are visible to OMS.
+
+## How the Planner links the OAR and the work order
+1. In OMS **Conversion Material** the Planner types an existing **work order number**. OMS shows its **OAR** (taken from the work order's order; a clubbed work order lists all its OARs). The OAR is never typed.
+2. The Planner enters pieces against one or more GRN lots (pieces available = in stock minus other reservations).
+3. OMS sends one reservation to MMS carrying the work order id and number, the OAR, the part and lot, and the pieces. MMS holds the pieces; the ledger does not change.
+4. Stores sees it in MMS **Conversion Reservations** and issues exactly those pieces from that GRN (a normal issue slip; remarks carry WO, OAR and GRN). The reservation becomes ISSUED.
+5. OMS pulls the status (on opening the screen / Sync) and shows "Issued" with the slip number. OMS can cancel with a reason until Stores has issued.
+
+## Calls (OMS -> MMS, Google ID token as for rejected material; MMS switch `OMS_NOTICE_ENABLED`)
+| call | purpose |
+|---|---|
+| `GET  /api/v1/integration/oms/conversion-stock` | pieces per item and GRN lot: in stock, reserved, available, weight on the GRN, rate |
+| `POST /api/v1/integration/oms/reservations` | body `oms_wo_id`, `oms_wo_number`, `oar_reference`, `lines[{oms_part_number, lot_entry_id, pieces}]`. 201 stored, 200 same reservation resent, 404 unknown part/lot, 409 not enough pieces or a different quantity for the same WO + lot |
+| `GET  /api/v1/integration/oms/reservations?oms_wo_id=` | status RESERVED / ISSUED / CANCELLED, issue slip number |
+| `POST /api/v1/integration/oms/reservations/{id}/cancel` | body `reason`; 409 once issued |
+
+MMS (Stores): `GET /api/v1/conversion-reservations`, `POST /api/v1/conversion-reservations/{id}/issue` (permission issue:create).
+OMS (Admin / CEO / Planner): `GET /api/v1/conversion-material/stock | work-order/{wo} | reservations`, `POST .../reservations`, `POST .../reservations/{id}/cancel`, `POST .../sync`.
+
+## Database
+MMS: migration `021_conversion_material` (`material_items.is_conversion_material`, `grn_line_items.weight_kg`, tables `oms_part_links`, `oms_conversion_reservations`; no existing row changes).
+OMS: table `mms_conversion_reservations` (create_all, additive). Both sides stay off until the MMS link is switched on.

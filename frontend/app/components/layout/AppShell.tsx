@@ -331,6 +331,13 @@ const NAV_GROUPS: NavGroup[] = [
         badge: "New",
       },
       {
+        name: "Conversion Material",
+        href: "/conversion-material",
+        icon: <Boxes className="h-4 w-4 text-indigo-500" />,
+        roles: ["admin", "planner", "ceo"],
+        badge: "New",
+      },
+      {
         name: "Rejection Tracking",
         href: "/quality/nc",
         icon: <AlertTriangle className="h-4 w-4 text-rose-500" />,
