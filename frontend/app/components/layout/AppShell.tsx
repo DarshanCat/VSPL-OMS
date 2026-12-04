@@ -47,7 +47,6 @@ import {
   TrendingUp,
   Warehouse,
   ClipboardList,
-  Timer,
   PencilLine,
   BarChart3,
   Wallet,
@@ -311,18 +310,6 @@ const NAV_GROUPS: NavGroup[] = [
         href: "/planning/wo-edit",
         icon: <PencilLine className="h-4 w-4 text-blue-500" />,
         roles: ["admin", "planner"],
-      },
-      {
-        name: "Stage Plan Dates",
-        href: "/planning/stage-plan",
-        icon: <CalendarClock className="h-4 w-4 text-blue-500" />,
-        roles: ["admin", "planner", "ceo", "f1_manager", "f2_manager", "f3_manager", "sp_manager", "fi_manager", "packing_manager", "dispatch_manager"],
-      },
-      {
-        name: "Stage Lead Times",
-        href: "/planning/lead-times",
-        icon: <Timer className="h-4 w-4 text-blue-500" />,
-        roles: ["admin", "planner", "ceo"],
       },
       {
         name: "Rejection Stock",
