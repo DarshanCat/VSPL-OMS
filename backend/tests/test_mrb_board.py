@@ -212,3 +212,22 @@ def test_mrb_rbac_roles():
     # Machine Operator / Store cannot approve MRB reviews
     assert UserRole.MACHINE_OPERATOR not in MRB_ROLES
     assert UserRole.STORE not in MRB_ROLES
+
+
+def test_mrb_can_correct_only_the_defect_and_the_rejection_record_follows(db_session):
+    intake = OperationsService.create_order_intake(db_session, OrderIntakeCreate(
+        customer_code="CUST-DEF", customer_name="Defect Customer", customer_po="PO-MRB-DEF", part_number="BRZ-DEF-1", po_quantity=100))
+    wo_num = OperationsService.create_work_order(db_session, WorkOrderCreatePayload(oar_number=intake.oar_number, physical_wo_qty=50)).wo_number
+    wo = db_session.query(WorkOrder).filter(WorkOrder.wo_number == wo_num).first()
+    ProductionService.record_stage_production(db_session, RecordStageProductionRequest(
+        wo_number=wo_num, stage="F1", good_qty=20, rejected_quantity=5, defect_code="DEF-BLOWHOLE", operator_name="Operator Suresh"))
+    mrb = db_session.query(MRBReview).filter(MRBReview.work_order_id == wo.id).first()
+    planner = User(full_name="Planner", email="planner.def@vspl.com", role=UserRole.PLANNER, hashed_password="x")
+    db_session.add(planner)
+    db_session.flush()
+    MRBService.process_review_decision(db_session, review_id=mrb.mrb_number, req=MRBReviewDecisionRequest(
+        action="ADJUST", verified_ok_qty=20, verified_reject_qty=5, verified_defect_code="DEF-SAND-CUT", disposition="SCRAP",
+        review_notes="Operator picked the wrong defect"), current_user=planner)
+    from app.models.nc import NCRecord
+    nc = db_session.query(NCRecord).filter(NCRecord.work_order_id == wo.id, NCRecord.stage == "F1").one()
+    assert (nc.qty, nc.defect_code) == (5, "DEF-SAND-CUT")

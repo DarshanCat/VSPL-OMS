@@ -22,6 +22,7 @@ import { AppShell } from "@/app/components/layout/AppShell";
 import { Badge } from "@/app/components/ui/Badge";
 import { Modal } from "@/app/components/ui/Modal";
 import { DEFECT_CODES } from "@/lib/rejectionReasons";
+import { getRejectionTypes } from "@/lib/api";
 import {
   getMRBReviews,
   submitMRBDecision,
@@ -67,6 +68,16 @@ export default function MRBReviewBoardPage() {
   const [verifiedOkQty, setVerifiedOkQty] = useState<number>(0);
   const [verifiedRejectQty, setVerifiedRejectQty] = useState<number>(0);
   const [verifiedDefectCode, setVerifiedDefectCode] = useState<string>("");
+  // Defect catalog: the same master the floor picks from in Production Entry, so MRB can correct a wrong defect.
+  const [defectOptions, setDefectOptions] = useState<{ code: string; label: string }[]>(DEFECT_CODES);
+  useEffect(() => {
+    getRejectionTypes()
+      .then((types) => {
+        const live = types.filter((t) => t.is_active).map((t) => ({ code: t.code, label: `${t.code} — ${t.name}` }));
+        if (live.length > 0) setDefectOptions(live);
+      })
+      .catch(() => {});
+  }, []);
   const [disposition, setDisposition] = useState<string>("SCRAP");
   const [reviewNotes, setReviewNotes] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
@@ -98,7 +109,7 @@ export default function MRBReviewBoardPage() {
     setActionMode(mode);
     setVerifiedOkQty(ticket.verified_ok_qty ?? ticket.reported_ok_qty);
     setVerifiedRejectQty(ticket.verified_reject_qty ?? ticket.reported_reject_qty);
-    setVerifiedDefectCode(ticket.verified_defect_code || ticket.reported_defect_code || DEFECT_CODES[0]?.code || "");
+    setVerifiedDefectCode(ticket.verified_defect_code || ticket.reported_defect_code || defectOptions[0]?.code || DEFECT_CODES[0]?.code || "");
     setDisposition(ticket.disposition && ticket.disposition !== "PENDING" ? ticket.disposition : (ticket.reported_reject_qty > 0 ? "SCRAP" : "VERIFIED_OK"));
     setReviewNotes(ticket.review_notes || "");
   };
@@ -760,7 +771,7 @@ export default function MRBReviewBoardPage() {
               </div>
 
               {/* Defect Code Selector */}
-              {verifiedRejectQty > 0 && actionMode !== "REJECT" && (
+              {(verifiedRejectQty > 0 || (selectedTicket?.reported_reject_qty ?? 0) > 0) && actionMode !== "REJECT" && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Verified Defect Classification
@@ -770,7 +781,10 @@ export default function MRBReviewBoardPage() {
                     onChange={(e) => setVerifiedDefectCode(e.target.value)}
                     className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   >
-                    {DEFECT_CODES.map((d) => (
+                    {(defectOptions.some((d) => d.code === verifiedDefectCode) || !verifiedDefectCode
+                      ? defectOptions
+                      : [{ code: verifiedDefectCode, label: `${verifiedDefectCode} (as entered)` }, ...defectOptions]
+                    ).map((d) => (
                       <option key={d.code} value={d.code}>
                         {d.label}
                       </option>
