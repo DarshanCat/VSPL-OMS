@@ -14,6 +14,7 @@ from app.models.vendor import VendorDispatch
 from app.models.nc import NCRecord
 from app.schemas.reports import (
     SalesOpsDailyReportResponse,
+    SalesOpsStageRow,
     SalesOpsDailyItem,
     SalesOpsSummary,
 )
@@ -424,10 +425,36 @@ class ReportService:
             at_vendor_count=sum(1 for it in items if it.is_at_vendor),
         )
 
+        # Stage-wise view of the same orders: how many work orders and pieces sit in each stage right now,
+        # how many are with a vendor, and how many are finished (ready in BSR / dispatched).
+        stage_order = ["F1", "F2", "F3", "SP", "FI", "PACKING", "DISPATCH"]
+        stage_rows = {s: {"wo": 0, "pcs": 0} for s in stage_order}
+        for it in items:
+            for st, q in (it.stage_wip or {}).items():
+                key = (st or "").upper()
+                if q and q > 0 and key in stage_rows:
+                    stage_rows[key]["wo"] += 1
+                    stage_rows[key]["pcs"] += int(q)
+        stage_summary = [SalesOpsStageRow(stage=s, label=s, wo_count=v["wo"], pieces=v["pcs"]) for s, v in stage_rows.items()]
+        stage_summary.append(SalesOpsStageRow(
+            stage="VENDOR", label="At vendor",
+            wo_count=sum(1 for it in items if it.is_at_vendor),
+            pieces=sum(int(it.vendor_qty or 0) for it in items if it.is_at_vendor)))
+        stage_summary.append(SalesOpsStageRow(
+            stage="BSR", label="Ready in BSR",
+            wo_count=sum(1 for it in items if it.bsr_actual_qty > 0),
+            pieces=tot_bsr_qty))
+        stage_summary.append(SalesOpsStageRow(
+            stage="DISPATCHED", label="Dispatched",
+            wo_count=sum(1 for it in items if it.dispatched_qty > 0),
+            pieces=tot_disp_qty))
+
         return SalesOpsDailyReportResponse(
             target_date=today_ref,
             filter_preset=preset_clean,
             summary=summary,
+            stage_summary=stage_summary,
+            completed_wo_count=sum(1 for it in items if it.planned_qty > 0 and it.total_fulfilled_qty >= it.planned_qty),
             items=items
         )
 

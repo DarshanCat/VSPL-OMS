@@ -2119,10 +2119,19 @@ export interface SalesOpsSummary {
   at_vendor_count: number;
 }
 
+export interface SalesOpsStageRow {
+  stage: string;
+  label: string;
+  wo_count: number;
+  pieces: number;
+}
+
 export interface SalesOpsDailyReportResponse {
   target_date?: string | null;
   filter_preset: string;
   summary: SalesOpsSummary;
+  stage_summary?: SalesOpsStageRow[];
+  completed_wo_count?: number;
   items: SalesOpsDailyItem[];
 }
 
