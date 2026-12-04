@@ -22,25 +22,52 @@ from app.schemas.reports import (
 class ReportService:
     @staticmethod
     def generate_wip_csv(db: Session) -> str:
+        """Stage-wise WIP matrix, one row per active work order: where the pieces are (WIP and OK pieces per stage), and
+        the vendor tracking (which vendor, DC, how many pieces are out, since when). The original columns stay first."""
         output = io.StringIO()
         writer = csv.writer(output)
-        
+
         stages = ["F1", "F2", "F3", "SP", "FI", "PACKING", "DISPATCH"]
-        writer.writerow(["WO Number", "Customer", "Customer PO", "Part Number", "Delivery Date", "Current Stage", "Status", "Order Qty"] + stages + ["Total WIP"])
+        writer.writerow(
+            ["WO Number", "Customer", "Customer PO", "Part Number", "Delivery Date", "Current Stage", "Status", "Order Qty"]
+            + stages + ["Total WIP"]
+            + ["Part Description", "Where is the material"]
+            + [f"OK Qty {s}" for s in stages] + ["Total OK Qty"]
+            + ["At Vendor (pcs)", "Vendor", "Vendor DC No", "Vendor Process", "Sent to Vendor On", "Days at Vendor", "Received Back (pcs)", "Short / Scrap (pcs)", "Return Gate"]
+        )
 
         active_wos = db.query(WorkOrder).filter(WorkOrder.status.notin_([WOStatus.CLOSED, WOStatus.DISPATCHED])).all()
+        wo_ids = [w.id for w in active_wos]
+        trips_by_wo: Dict[Any, list] = {}
+        if wo_ids:
+            for t in db.query(VendorDispatch).filter(
+                VendorDispatch.work_order_id.in_(wo_ids),
+                VendorDispatch.status.in_(["AT_VENDOR", "PARTIALLY_RECEIVED"]),
+            ).order_by(VendorDispatch.dispatched_at.asc()).all():
+                trips_by_wo.setdefault(t.work_order_id, []).append(t)
+        today_dt = datetime.now().date()
+
         for wo in active_wos:
             order = wo.order
             cust = order.customer.name if (order and order.customer) else "N/A"
             po = order.customer_po if order else "N/A"
             part = order.part.part_number if (order and order.part) else "N/A"
+            part_desc = (order.part.description if (order and order.part) else "") or ""
             # Authoritative delivery date from OMS order data -- never invented or
             # derived from anything else.
             delivery_date = order.delivery_date.strftime("%Y-%m-%d") if (order and order.delivery_date) else ""
 
-            wips = {w.stage.upper(): w.available_wip for w in db.query(StageWIP).filter(StageWIP.work_order_id == wo.id).all()}
+            rows = db.query(StageWIP).filter(StageWIP.work_order_id == wo.id).all()
+            wips = {w.stage.upper(): (w.available_wip or 0) for w in rows}
+            oks = {w.stage.upper(): (w.ok_qty or 0) for w in rows}
             if not wips:
                 wips[wo.current_stage.upper()] = wo.physical_wo_qty
+
+            trips = trips_by_wo.get(wo.id, [])
+            out = [(t, max((t.dispatched_qty or 0) - (t.received_qty or 0) - (t.scrap_qty or 0), 0)) for t in trips]
+            where = [f"{st}: {q} pcs" for st, q in wips.items() if q and st in stages]
+            where += [f"AT VENDOR {t.vendor_name} (DC {t.dc_number}): {q} pcs" for t, q in out if q]
+            location = "; ".join(where) if where else (wo.current_stage or "")
 
             row = [
                 wo.wo_number,
@@ -55,6 +82,21 @@ class ReportService:
             for s in stages:
                 row.append(wips.get(s, 0))
             row.append(sum(wips.values()))
+            row += [part_desc, location]
+            for s in stages:
+                row.append(oks.get(s, 0))
+            row.append(sum(oks.values()))
+            row += [
+                sum(q for _, q in out),
+                "; ".join(t.vendor_name for t, _ in out),
+                "; ".join(t.dc_number for t, _ in out),
+                "; ".join((t.process_name or "") for t, _ in out if t.process_name),
+                "; ".join(t.dispatched_at.strftime("%Y-%m-%d") for t, _ in out if t.dispatched_at),
+                max([(today_dt - t.dispatched_at.date()).days for t, _ in out if t.dispatched_at] or [0]) if out else "",
+                sum((t.received_qty or 0) for t, _ in out),
+                sum((t.scrap_qty or 0) for t, _ in out),
+                "; ".join(sorted({t.target_return_stage or t.dispatch_stage for t, _ in out})),
+            ]
             writer.writerow(row)
 
         return output.getvalue()
