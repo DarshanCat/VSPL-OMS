@@ -282,6 +282,7 @@ class MRBService:
             v_defect = req.verified_defect_code or review.reported_defect_code
 
             cls._apply_quantity_adjustments(db, review, wo, v_ok, v_rej, v_defect)
+            cls._sync_defect(db, review, wo, v_rej, v_defect)
 
             review.verified_ok_qty = v_ok
             review.verified_reject_qty = v_rej
@@ -328,6 +329,15 @@ class MRBService:
             message=msg,
             item=cls._to_review_item(review, wo)
         )
+
+    @staticmethod
+    def _sync_defect(db: Session, review: MRBReview, wo: Optional[WorkOrder], rej_qty: int, defect_code: Optional[str]) -> None:
+        """MRB corrected only the defect (quantities unchanged): the rejection record must carry the corrected defect too."""
+        if not wo or not defect_code or (rej_qty or 0) <= 0:
+            return
+        nc = db.query(NCRecord).filter(NCRecord.work_order_id == wo.id, NCRecord.stage == review.stage).order_by(NCRecord.created_at.desc()).first()
+        if nc and nc.defect_code != defect_code:
+            nc.defect_code = defect_code
 
     @staticmethod
     def _apply_quantity_adjustments(
