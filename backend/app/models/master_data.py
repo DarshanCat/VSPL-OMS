@@ -76,6 +76,7 @@ class POLine(Base):
     po = relationship("POMaster", back_populates="lines")
     part = relationship("Part")
     orders = relationship("Order", back_populates="po_line")
+    schedule_matches = relationship("POScheduleMatch", back_populates="po_line", cascade="all")
 
 
 class ScheduleMaster(Base):
@@ -98,3 +99,26 @@ class ScheduleMaster(Base):
     customer = relationship("Customer")
     part = relationship("Part")
     orders = relationship("Order", back_populates="schedule")
+    po_matches = relationship("POScheduleMatch", back_populates="schedule", cascade="all")
+
+
+class POScheduleMatch(Base):
+    """Quantity of a schedule matched to a PO line when the schedule had NO OAR to link yet.
+
+    Matching a schedule that already has OARs links those OARs to the PO line, and the PO line's used quantity is then
+    simply the sum of its OARs. A schedule WITHOUT an OAR has nothing to link, so without this record the PO line would
+    still look completely unused and could be matched to a second schedule (the same PO counted twice). This row keeps
+    that quantity earmarked for the matcher only. It never changes the PO line's own quantity and never blocks raising an
+    OAR from the PO line. Additive table; nothing existing is altered.
+    """
+    __tablename__ = "po_schedule_matches"
+
+    id = Column(GUID, primary_key=True, default=uuid.uuid4)
+    po_line_id = Column(GUID, ForeignKey("po_lines.id", ondelete="CASCADE"), nullable=False, index=True)
+    schedule_id = Column(GUID, ForeignKey("schedule_master.id", ondelete="CASCADE"), nullable=False, index=True)
+    matched_qty = Column(Integer, nullable=False)
+    created_by_name = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    po_line = relationship("POLine", back_populates="schedule_matches")
+    schedule = relationship("ScheduleMaster", back_populates="po_matches")

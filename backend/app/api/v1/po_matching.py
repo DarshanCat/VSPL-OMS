@@ -5,7 +5,9 @@ from app.core.database import get_db
 from app.api.deps import require_roles
 from app.models.user import User
 from app.core.roles import PLANNING_ROLES
-from app.schemas.master_data import MatchCandidate, DuplicateCheckResult, MatchConfirmRequest, MatchConfirmResponse
+from app.schemas.master_data import (
+    MatchCandidate, DuplicateCheckResult, MatchConfirmRequest, MatchConfirmResponse, POLineMatchStatus,
+)
 from app.services.po_matching_service import POMatchingService
 
 router = APIRouter(prefix="/api/v1/po-matching", tags=["po-matching"])
@@ -30,6 +32,16 @@ def get_candidates(
     user: User = Depends(require_roles(*PLANNING_ROLES)),
 ):
     return POMatchingService.get_match_candidates(db, po_line_id)
+
+
+@router.get("/line-status", response_model=POLineMatchStatus)
+def get_line_status(
+    po_line_id: str = Query(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*PLANNING_ROLES)),
+):
+    """Can this PO line still be matched to a schedule, and if not, why (already used by OARs, closed, ...)."""
+    return POMatchingService.get_line_status(db, po_line_id)
 
 
 @router.post("/match", response_model=MatchConfirmResponse)

@@ -313,6 +313,19 @@ class MatchCandidate(BaseModel):
     match_qty: Optional[int] = None  # what a match would link right now
 
 
+class POLineMatchStatus(BaseModel):
+    """Why a PO line can or cannot be matched to a schedule right now (PO Matching screen)."""
+    po_line_id: str
+    po_number: str
+    part_number: str
+    po_qty: int
+    used_by_orders: int                  # quantity already used by OARs raised from / linked to this PO line
+    matched_to_schedules: int            # quantity matched to schedules that had no OAR yet
+    available_for_matching: int
+    can_match: bool
+    reason: Optional[str] = None         # plain-language explanation when can_match is false
+
+
 class DuplicateCheckResult(BaseModel):
     has_candidate: bool
     candidates: List[MatchCandidate] = []

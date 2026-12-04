@@ -1,12 +1,13 @@
 from typing import List, Optional
 from fastapi import HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.models.order import Order, Customer, Part, OrderStatus
-from app.models.master_data import POLine, POMaster, ScheduleMaster, ScheduleStatus, POStatus
+from app.models.master_data import POLine, POMaster, POScheduleMatch, ScheduleMaster, ScheduleStatus, POStatus
 from app.models.audit import AuditLog
 from app.models.user import User
 from app.schemas.master_data import (
-    MatchCandidate, DuplicateCheckResult, MatchConfirmRequest, MatchConfirmResponse
+    MatchCandidate, DuplicateCheckResult, MatchConfirmRequest, MatchConfirmResponse, POLineMatchStatus
 )
 
 
@@ -57,12 +58,30 @@ def schedule_remaining_qty(schedule: ScheduleMaster) -> int:
     return max((schedule.scheduled_qty or 0) - matched, 0)
 
 
-def po_line_available_qty(db: Session, po_line: POLine) -> int:
-    """PO line quantity not yet used by an active OAR (so one PO line cannot be matched twice)."""
-    used = sum(
+def po_line_used_by_orders(db: Session, po_line: POLine) -> int:
+    """PO line quantity used by active OARs (raised from the line, or linked to it by a match)."""
+    return sum(
         (o.po_qty or 0) for o in db.query(Order).filter(Order.po_line_id == po_line.id).all()
         if getattr(o, "status", None) != OrderStatus.REJECT
     )
+
+
+def po_line_matched_to_schedules(db: Session, po_line: POLine) -> int:
+    """PO line quantity matched to schedules that had no OAR to link (cancelled schedules release it)."""
+    total = (
+        db.query(func.coalesce(func.sum(POScheduleMatch.matched_qty), 0))
+        .join(ScheduleMaster, ScheduleMaster.id == POScheduleMatch.schedule_id)
+        .filter(POScheduleMatch.po_line_id == po_line.id, ScheduleMaster.po_status != ScheduleStatus.CANCELLED)
+        .scalar()
+    )
+    return int(total or 0)
+
+
+def po_line_available_qty(db: Session, po_line: POLine) -> int:
+    """PO line quantity the MATCHER may still use: what is left after the OARs that use the line and after quantity
+    already matched to schedules without an OAR -- so one PO line can never be matched twice. (The PO Master and order
+    intake screens keep their own, OAR-only figure: raising the OAR for matched demand must stay possible.)"""
+    used = po_line_used_by_orders(db, po_line) + po_line_matched_to_schedules(db, po_line)
     return max((po_line.po_qty or 0) - used, 0)
 
 
@@ -113,8 +132,11 @@ class POMatchingService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PO line not found.")
         po = po_line.po
 
-        schedules = _awaiting_schedules_for(db, po.customer_id, po_line.part_id)
         available = po_line_available_qty(db, po_line)
+        if available <= 0 or po.status in (POStatus.CLOSED, POStatus.CANCELLED):
+            # A PO line that already has its OAR(s) (or is already matched) must not be offered to a schedule.
+            return []
+        schedules = _awaiting_schedules_for(db, po.customer_id, po_line.part_id)
         candidates = []
         for s in schedules:
             remaining = schedule_remaining_qty(s)
@@ -132,6 +154,28 @@ class POMatchingService:
                 match_qty=min(remaining, available),
             ))
         return candidates
+
+    @staticmethod
+    def get_line_status(db: Session, po_line_id: str) -> POLineMatchStatus:
+        po_line = db.query(POLine).filter(POLine.id == po_line_id).first()
+        if not po_line:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PO line not found.")
+        po = po_line.po
+        used = po_line_used_by_orders(db, po_line)
+        matched = po_line_matched_to_schedules(db, po_line)
+        available = max((po_line.po_qty or 0) - used - matched, 0)
+        reason = None
+        if po.status in (POStatus.CLOSED, POStatus.CANCELLED):
+            reason = f"PO '{po.po_number}' is {po.status.value}; it cannot be matched."
+        elif available <= 0:
+            reason = (f"This PO line is already fully used ({used} pcs by OARs"
+                      + (f", {matched} pcs matched to schedules" if matched else "")
+                      + "), so it cannot be matched to a schedule. Only unused PO quantity can be matched.")
+        return POLineMatchStatus(
+            po_line_id=str(po_line.id), po_number=po.po_number, part_number=po_line.part.part_number,
+            po_qty=po_line.po_qty or 0, used_by_orders=used, matched_to_schedules=matched,
+            available_for_matching=available, can_match=reason is None, reason=reason,
+        )
 
     @staticmethod
     def confirm_match(db: Session, req: MatchConfirmRequest, current_user: Optional[User] = None) -> MatchConfirmResponse:
@@ -161,7 +205,7 @@ class POMatchingService:
         if remaining <= 0:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Schedule '{schedule.schedule_number}' has no quantity left awaiting a PO.")
         if available <= 0:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"PO '{po.po_number}' line has no unused quantity left -- it is already fully matched to other orders.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"PO '{po.po_number}' line has no unused quantity left -- it is already fully used by orders or matched to other schedules.")
 
         match_type, _ = _quantity_match(remaining, available)
         mismatch_message = _partial_message(match_type, remaining, available)
@@ -208,11 +252,16 @@ class POMatchingService:
             left -= take
 
         if left > 0:
-            # Demand with no OAR yet: nothing to link, so take it off the schedule so it is not matched twice.
+            # Demand with no OAR yet: nothing to link, so take it off the schedule so it is not matched twice, and
+            # earmark the same quantity on the PO line so the PO line cannot be matched to another schedule as well.
             old_qty = schedule.scheduled_qty
             schedule.scheduled_qty = max(old_qty - left, 0)
             if old_qty:
                 schedule.total_value = round((schedule.total_value or 0.0) * schedule.scheduled_qty / old_qty, 2)
+            db.add(POScheduleMatch(
+                po_line_id=po_line.id, schedule_id=schedule.id, matched_qty=left,
+                created_by_name=current_user.full_name if current_user else "System",
+            ))
 
         new_remaining = remaining - match_qty
         schedule.po_status = ScheduleStatus.MATCHED if new_remaining <= 0 else ScheduleStatus.AWAITING_PO

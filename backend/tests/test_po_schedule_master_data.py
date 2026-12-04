@@ -104,6 +104,8 @@ def _intake_schedule_oar(client, headers, customer_code, customer_name, schedule
             "part_number": schedule["part_number"], "po_quantity": schedule["scheduled_qty"],
             "max_batch_size": schedule["scheduled_qty"],
             "source_type": "schedule", "schedule_id": schedule["id"],
+            # order intake now requires a commitment date; the older helper did not send one
+            "commitment_date": "2026-12-31", "delivery_date": "2026-12-31",
         },
     )
     return resp
@@ -223,7 +225,7 @@ def test_po_below_schedule_mismatch_message(client):
     candidates = client.get("/api/v1/po-matching/candidates", headers=headers, params={"po_line_id": po["lines"][0]["id"]}).json()
     match = next(c for c in candidates if c["schedule_id"] == schedule["id"])
     assert match["quantity_match"] == "PO_BELOW_SCHEDULE"
-    assert match["mismatch_message"] == "Quantity mismatch: PO is 100 below schedule"
+    assert match["mismatch_message"] == "Quantity mismatch: PO covers 400 of 500 -- 100 will stay awaiting a PO (the OAR is split)"
 
     # Refusing to acknowledge the mismatch blocks the match.
     blocked = client.post(
@@ -250,7 +252,7 @@ def test_po_above_schedule_mismatch_message(client):
     candidates = client.get("/api/v1/po-matching/candidates", headers=headers, params={"po_line_id": po["lines"][0]["id"]}).json()
     match = next(c for c in candidates if c["schedule_id"] == schedule["id"])
     assert match["quantity_match"] == "PO_ABOVE_SCHEDULE"
-    assert match["mismatch_message"] == "Quantity mismatch: PO is 100 above schedule"
+    assert match["mismatch_message"] == "Quantity mismatch: PO has 100 more than the 500 awaiting a PO -- the extra stays available on the PO line"
 
 
 # ---------------------------------------------------------------------------
@@ -269,6 +271,7 @@ def test_oar_quantity_cannot_exceed_available_po_quantity(client):
             "customer_code": customer["customer_code"], "customer_name": customer["name"],
             "customer_po": po["po_number"], "part_number": "BRZ-BUSH-100",
             "po_quantity": 301, "max_batch_size": 301, "po_line_id": po_line_id,
+            "commitment_date": "2026-12-31", "delivery_date": "2026-12-31",
         },
     )
     assert over.status_code == 400, over.text
@@ -280,6 +283,7 @@ def test_oar_quantity_cannot_exceed_available_po_quantity(client):
             "customer_code": customer["customer_code"], "customer_name": customer["name"],
             "customer_po": po["po_number"], "part_number": "BRZ-BUSH-100",
             "po_quantity": 300, "max_batch_size": 300, "po_line_id": po_line_id,
+            "commitment_date": "2026-12-31", "delivery_date": "2026-12-31",
         },
     )
     assert within.status_code == 200, within.text
@@ -380,6 +384,7 @@ def test_existing_plain_oar_to_wo_workflow_unchanged(client):
             "customer_code": "CUST-VALVE", "customer_name": "Flowserve Sanmar Ltd",
             "customer_po": f"PO-PLAIN-{uuid.uuid4().hex[:8]}", "part_number": "BRZ-BUSH-100",
             "po_quantity": 100, "max_batch_size": 100, "create_wos": True,
+            "commitment_date": "2026-12-31", "delivery_date": "2026-12-31",
         },
     )
     assert resp.status_code == 200, resp.text

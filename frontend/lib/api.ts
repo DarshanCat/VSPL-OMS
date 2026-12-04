@@ -1118,6 +1118,24 @@ export async function checkScheduleDuplicate(customerCode: string, partNumber: s
   return data;
 }
 
+export interface POLineMatchStatus {
+  po_line_id: string;
+  po_number: string;
+  part_number: string;
+  po_qty: number;
+  used_by_orders: number;
+  matched_to_schedules: number;
+  available_for_matching: number;
+  can_match: boolean;
+  reason?: string | null;
+}
+
+/** Can this PO line still be matched to a schedule, and if not, why. */
+export async function getPOLineMatchStatus(poLineId: string): Promise<POLineMatchStatus> {
+  const { data } = await api.get("/api/v1/po-matching/line-status", { params: { po_line_id: poLineId } });
+  return data;
+}
+
 export async function getMatchCandidates(poLineId: string): Promise<MatchCandidate[]> {
   const { data } = await api.get("/api/v1/po-matching/candidates", { params: { po_line_id: poLineId } });
   return data;

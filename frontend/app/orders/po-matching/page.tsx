@@ -2,8 +2,8 @@
 import React, { useEffect, useState } from "react";
 import { AppShell } from "@/app/components/layout/AppShell";
 import {
-  getMasterCustomers, getPOMasters, getMatchCandidates, confirmMatch,
-  MasterCustomer, POMasterOut, MatchCandidate,
+  getMasterCustomers, getPOMasters, getMatchCandidates, getPOLineMatchStatus, confirmMatch,
+  MasterCustomer, POMasterOut, MatchCandidate, POLineMatchStatus,
 } from "@/lib/api";
 import { GitMerge, AlertTriangle, CheckCircle2, Scale } from "lucide-react";
 
@@ -26,6 +26,8 @@ export default function POMatchingPage() {
   const [matchBusy, setMatchBusy] = useState<string | null>(null);
   const [pendingAck, setPendingAck] = useState<MatchCandidate | null>(null);
   const [result, setResult] = useState<{ oar_number: string; message: string } | null>(null);
+  // Why the selected PO line cannot be matched (already used by OARs, closed, ...); null when it can.
+  const [lineBlock, setLineBlock] = useState<POLineMatchStatus | null>(null);
 
   async function loadMasters() {
     setLoading(true);
@@ -56,11 +58,18 @@ export default function POMatchingPage() {
   async function loadCandidates(lineId: string, opts?: { keepResult?: boolean }) {
     setPoLineId(lineId);
     setCandidates([]);
+    setLineBlock(null);
     if (!opts?.keepResult) setResult(null);
     if (!lineId) return;
     setCandidatesLoading(true);
     setError("");
     try {
+      // A PO line that already has its OAR(s), or is closed, is never offered to a schedule: say why instead.
+      const status = await getPOLineMatchStatus(lineId);
+      if (!status.can_match) {
+        setLineBlock(status);
+        return;
+      }
       const data = await getMatchCandidates(lineId);
       setCandidates(data);
     } catch (err: any) {
@@ -148,7 +157,8 @@ export default function POMatchingPage() {
               <option value="">Select PO line</option>
               {lineOptions.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.po_number} — {l.part_number} (qty {l.po_qty}, available {l.available_qty})
+                  {l.po_number} — {l.part_number} (qty {l.po_qty}, available {l.available_qty}
+                  {l.available_qty <= 0 ? " — already used by orders, cannot be matched" : ""})
                 </option>
               ))}
             </select>
@@ -165,6 +175,14 @@ export default function POMatchingPage() {
             </div>
             {candidatesLoading ? (
               <div className="p-4 text-xs text-zinc-500">Loading candidates...</div>
+            ) : lineBlock ? (
+              <div className="p-4 text-xs text-amber-700 dark:text-amber-400 flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  {lineBlock.reason} (PO line qty {lineBlock.po_qty}; used by orders {lineBlock.used_by_orders}
+                  {lineBlock.matched_to_schedules > 0 ? `; matched to schedules ${lineBlock.matched_to_schedules}` : ""}.)
+                </span>
+              </div>
             ) : candidates.length === 0 ? (
               <div className="p-4 text-xs text-zinc-500">
                 No matching schedule-based demand found for this customer/part.

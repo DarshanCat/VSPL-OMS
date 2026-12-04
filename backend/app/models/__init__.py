@@ -15,7 +15,7 @@ from app.models.setup_planning import PlanningSetup, WOHeat, PlanImport, PlanImp
 from app.models.activity import ActivityLog
 from app.models.accounts import CustomerInvoice, InvoicePayment
 from app.models.master_data import (
-    POMaster, POLine, ScheduleMaster,
+    POMaster, POLine, ScheduleMaster, POScheduleMatch,
     POStatus, ScheduleStatus, OrderSourceType, OARPOStatus
 )
 from app.models.machine import Machine
