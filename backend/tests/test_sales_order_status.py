@@ -118,3 +118,36 @@ def test_schedule_report_and_export(env):
     assert {x["status"]: x["count"] for x in r["status_split"]}["matched"] == 1
     wb = load_workbook(io.BytesIO(svc.export_schedule_report(env.db, today=date(2026, 11, 26))))
     assert wb["Dashboard"]["A1"].value == "Customer Schedule Status"
+
+
+def test_part_description_is_in_the_report_and_the_excel(env):
+    _po(env, "PO-D", 10, 100.0, date(2026, 12, 5))
+    _order(env, "PO-E", 5, date(2026, 12, 6))
+    rep = svc.build_report(env.db, today=date(2026, 11, 26))
+    assert rep["items"] and all(i["description"] == "Flanged liner" for i in rep["items"])
+    ws = load_workbook(io.BytesIO(svc.export_report(env.db, today=date(2026, 11, 26))))["Details"]
+    heads = [c.value for c in ws[1]]
+    assert heads[heads.index("Part") + 1] == "Part Description"
+    assert ws.cell(2, heads.index("Part Description") + 1).value == "Flanged liner"
+
+
+def test_customer_filter_and_one_sheet_per_customer(env):
+    from app.models.order import Customer
+    other = Customer(name="Other: Co/Ltd", customer_code="C2")
+    env.db.add(other)
+    env.db.commit()
+    _order(env, "PO-1", 10, date(2026, 12, 6))
+    o2 = _order(env, "PO-2", 7, date(2026, 12, 7))
+    o2.customer_id = other.id
+    env.db.commit()
+    today = date(2026, 11, 26)
+    full = svc.build_report(env.db, today=today)
+    assert {c["customer"] for c in full["customers"]} == {"Cust", "Other: Co/Ltd"} and full["total"]["count"] == 2
+    one = svc.build_report(env.db, today=today, customer="cust")      # case-insensitive
+    assert one["total"]["count"] == 1 and one["customer"] == "cust" and len(one["customers"]) == 2   # the picker keeps every customer
+    ws = load_workbook(io.BytesIO(svc.export_report(env.db, today=today, customer="Cust")))["Details"]
+    assert ws.max_row == 2
+    wb = load_workbook(io.BytesIO(svc.export_by_customer(env.db, today=today)))
+    assert wb.sheetnames[0] == "Summary" and len(wb.sheetnames) == 3
+    assert "Other Co" in " ".join(wb.sheetnames).replace("Other CoLtd", "Other Co")   # unsafe sheet characters are dropped
+    assert wb["Summary"].max_row == 6
