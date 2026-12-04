@@ -1254,7 +1254,15 @@ export function ProductionEntryContent() {
                         ref={inputGoodQtyRef}
                         type="number"
                         min="0"
-                        max={isStageF1 ? undefined : activeStage.in_process_qty}
+                        max={
+                          tripsEnabled && productionType === "VENDOR"
+                            // Vendor trip: pieces are moved, not produced. Finished pieces can go too (they come back to the same gate),
+                            // so the limit is the pieces of the chosen kind at the gate, not the unprocessed count.
+                            ? ((gateState?.unprocessed_qty ?? 0) > 0 && (gateState?.completed_qty ?? 0) > 0
+                                ? (tripSource === "COMPLETED" ? gateState.completed_qty : tripSource === "UNPROCESSED" ? gateState.unprocessed_qty : (gateState.unprocessed_qty + gateState.completed_qty))
+                                : Math.max(gateState?.unprocessed_qty ?? 0, gateState?.completed_qty ?? 0))
+                            : (isStageF1 ? undefined : activeStage.in_process_qty)
+                        }
                         value={goodQty}
                         onChange={(e) => setGoodQty(e.target.value === "" ? "" : Number(e.target.value))}
                         onKeyDown={(e) => handleKeyDown(e, "rejQty")}
