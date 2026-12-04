@@ -157,6 +157,9 @@ CC_HEAT_RECONCILE_ROLES = (UserRole.ADMIN, UserRole.QA, UserRole.PLANNER, UserRo
 # Accounts: recording customer payments against invoices (Phase 2 E port).
 ACCOUNTS_ROLES = (UserRole.ADMIN, UserRole.ACCOUNTS, UserRole.CEO)
 
+# Daily rejection value report: Admin and Accounts only (deliberately not CEO).
+REJECTION_VALUE_REPORT_ROLES = (UserRole.ADMIN, UserRole.ACCOUNTS)
+
 # Commercial reports (PO -> dispatch -> collection cycle, invoices) are visible to the
 # commercial side: Admin, CEO, Sales, Accounts and Planner. (Ported from phase-2 main.)
 COMMERCIAL_REPORT_ROLES = (

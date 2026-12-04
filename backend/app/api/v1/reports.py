@@ -3,10 +3,12 @@ from typing import Optional
 from datetime import date
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_roles
+from app.core.roles import REJECTION_VALUE_REPORT_ROLES
+from app.services.rejection_value_report_service import RejectionValueReportService
 from app.models.user import User
 from app.services.report_service import ReportService
-from app.schemas.reports import SalesOpsDailyReportResponse
+from app.schemas.reports import SalesOpsDailyReportResponse, RejectionValueReportResponse
 
 router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
 
@@ -102,4 +104,45 @@ def export_dispatch_csv(
         content=csv_content,
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=vspl_smes_dispatch_report.csv"}
+    )
+
+
+@router.get("/rejections-daily", response_model=RejectionValueReportResponse)
+def get_rejections_daily_report(
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*REJECTION_VALUE_REPORT_ROLES)),
+):
+    """Daily rejections valued at product price. Admin and Accounts only. Defaults to today (IST)."""
+    return RejectionValueReportService.build(db, from_date, to_date)
+
+
+@router.get("/export/rejections-csv")
+def export_rejections_csv(
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*REJECTION_VALUE_REPORT_ROLES)),
+):
+    rep = RejectionValueReportService.build(db, from_date, to_date)
+    return Response(
+        content=RejectionValueReportService.to_csv(rep, generated_by=getattr(user, 'full_name', None) or getattr(user, 'email', None)), media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=rejections_{rep.from_date}_{rep.to_date}.csv"},
+    )
+
+
+@router.get("/export/rejections-xlsx")
+def export_rejections_xlsx(
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*REJECTION_VALUE_REPORT_ROLES)),
+):
+    from app.services.rejection_value_xlsx import build_xlsx
+    rep = RejectionValueReportService.build(db, from_date, to_date)
+    return Response(
+        content=build_xlsx(rep, generated_by=getattr(user, "full_name", None) or getattr(user, "email", None)),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=Rejection_Value_Report_{rep.from_date}_{rep.to_date}.xlsx"},
     )

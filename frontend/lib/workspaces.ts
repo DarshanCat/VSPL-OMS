@@ -138,7 +138,7 @@ export function resolveWorkspace(roles: (string | null | undefined)[]): Workspac
       key: "ACCOUNTS",
       label: "Accounts",
       home: "/accounts/payments",
-      hrefs: ["/accounts/payments", "/sales/po-cycle", "/dispatch", "/reports/sales-ops", "/reports", "/dashboard"],
+      hrefs: ["/accounts/payments", "/sales/po-cycle", "/dispatch", "/reports/sales-ops", "/reports/rejections", "/reports", "/dashboard"],
     };
   }
   return null;

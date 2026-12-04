@@ -94,6 +94,7 @@ interface NavItem {
   icon: React.ReactNode;
   badge?: string;
   roles?: string[];
+  exactRoles?: boolean; // true: the CEO-as-admin shortcut does not apply (Admin/listed roles only)
 }
 
 interface NavGroup {
@@ -388,6 +389,13 @@ const NAV_GROUPS: NavGroup[] = [
         badge: "Standup",
       },
       {
+        name: "Daily Rejection Value",
+        href: "/reports/rejections",
+        icon: <AlertTriangle className="h-4 w-4 text-rose-500" />,
+        roles: ["admin", "accounts"],
+        exactRoles: true,
+      },
+      {
         name: "Manufacturing Reports",
         href: "/reports",
         icon: <FileText className="h-4 w-4" />,
@@ -529,7 +537,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (userRoles.includes("store") && !userRoles.some((r) => r !== "store") && !STORE_ALLOWED_HREFS.has(item.href)) return false;
         if (userRole === "data_analyst" && DATA_ANALYST_DISALLOWED_HREFS.has(item.href)) return false;
         // CEO has full Admin access, so any Admin item is a CEO item too.
-        if (item.roles && !item.roles.some((r) => userRoles.includes(r) || (r === "admin" && userRoles.includes("ceo")))) return false;
+        if (item.roles && !item.roles.some((r) => userRoles.includes(r) || (!item.exactRoles && r === "admin" && userRoles.includes("ceo")))) return false;
         // New stage roles / Accounts get a focused menu; existing roles are unchanged.
         if (workspace && !workspace.hrefs.includes(item.href) && !(workspace.groups || []).includes(grp.group)) return false;
         return true;

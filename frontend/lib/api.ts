@@ -2168,6 +2168,33 @@ export function getSalesOpsCsvExportUrl(params?: {
   return `/api/v1/reports/export/sales-ops-csv?${q.toString()}`;
 }
 
+// --- Daily rejection value report (Accounts; Admin + Accounts only) ---
+export interface RejectionValueItem {
+  day: string; mrb_number: string; work_order_number?: string | null; customer?: string | null;
+  part_number?: string | null; part_name?: string | null; defect_code?: string | null; defect_name?: string | null;
+  stage?: string | null; pieces: number; unit_price?: number | null; price_source: string; value: number;
+  reviewed_by?: string | null;
+}
+export interface RejectionValueDay { day: string; tickets: number; pieces: number; value: number; unpriced_pieces: number; }
+export interface RejectionValueDefect { defect_code?: string | null; defect_name?: string | null; pieces: number; value: number; }
+export interface RejectionValueReportResponse {
+  from_date: string; to_date: string; total_tickets: number; total_pieces: number; total_value: number;
+  unpriced_pieces: number; daily: RejectionValueDay[]; by_defect: RejectionValueDefect[]; items: RejectionValueItem[];
+}
+export async function getRejectionValueReport(params?: { from_date?: string; to_date?: string }): Promise<RejectionValueReportResponse> {
+  const { data } = await api.get('/api/v1/reports/rejections-daily', { params });
+  return data;
+}
+export function getRejectionValueCsvUrl(params?: { from_date?: string; to_date?: string }): string {
+  const q = new URLSearchParams();
+  if (params?.from_date) q.set('from_date', params.from_date);
+  if (params?.to_date) q.set('to_date', params.to_date);
+  return `/api/v1/reports/export/rejections-csv?${q.toString()}`;
+}
+export function getRejectionValueXlsxUrl(params?: { from_date?: string; to_date?: string }): string {
+  return getRejectionValueCsvUrl(params).replace('rejections-csv', 'rejections-xlsx');
+}
+
 // --- Ported from main: work queue, stage plan dates, lead times, legacy roles ---
 // --- Phase 2: work queue, WO edit, subcontracting, accounts ---
 

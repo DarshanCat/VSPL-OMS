@@ -82,3 +82,48 @@ class SalesOpsDailyReportResponse(BaseModel):
     stage_summary: List[SalesOpsStageRow] = []
     completed_wo_count: int = 0       # orders whose every piece is in BSR or dispatched
     items: List[SalesOpsDailyItem]
+
+
+# ---------------------------------------------------------------- Daily rejection value report (Accounts)
+class RejectionValueItem(BaseModel):
+    day: date
+    mrb_number: str
+    work_order_number: Optional[str] = None
+    customer: Optional[str] = None
+    part_number: Optional[str] = None
+    part_name: Optional[str] = None
+    defect_code: Optional[str] = None
+    defect_name: Optional[str] = None
+    stage: Optional[str] = None
+    pieces: int = 0
+    unit_price: Optional[float] = None
+    price_source: str = "NONE"      # PO_LINE, PO_MASTER, SCHEDULE, NONE
+    value: float = 0.0
+    reviewed_by: Optional[str] = None
+
+
+class RejectionValueDay(BaseModel):
+    day: date
+    tickets: int = 0
+    pieces: int = 0
+    value: float = 0.0
+    unpriced_pieces: int = 0
+
+
+class RejectionValueDefect(BaseModel):
+    defect_code: Optional[str] = None
+    defect_name: Optional[str] = None
+    pieces: int = 0
+    value: float = 0.0
+
+
+class RejectionValueReportResponse(BaseModel):
+    from_date: date
+    to_date: date
+    total_tickets: int = 0
+    total_pieces: int = 0
+    total_value: float = 0.0
+    unpriced_pieces: int = 0         # rejected pieces with no price found: NOT in total_value
+    daily: List[RejectionValueDay] = []
+    by_defect: List[RejectionValueDefect] = []
+    items: List[RejectionValueItem] = []
