@@ -401,6 +401,44 @@ def test_fewer_pieces_counted_keeps_the_trip_open_until_scm_closes_them_short(li
     counted_once(e)
 
 
+def test_extra_pieces_counted_are_added_to_the_work_order_and_received_once(link):
+    e = link
+    i = plan(e, qty=10, ret=None)
+    fulfilled(e, i)
+    dispatched(e, i)
+    sec_in(e, i)
+    counted(e, i, good=12)                                   # the vendor made 2 more than were sent
+    t = trip(e, "DC-77")
+    assert (t.status, t.dispatched_qty, t.received_qty) == ("RECEIVED", 12, 12)
+    e.db.expire_all()
+    assert (e.wo.physical_wo_qty, e.wo.excess_qty) == (QTY + 2, 2)
+    assert all(r.stage_target_qty == QTY + 2 for r in e.db.query(WORoute).filter(WORoute.work_order_id == e.wo.id))
+    assert fresh(e, i).qty == 12
+    a = e.db.query(AuditLog).filter(AuditLog.action == "VENDOR_EXTRA_PIECES").one()
+    assert "+2 extra" in a.new_value
+    counted_once(e, QTY + 2)
+
+
+def test_extra_finished_pieces_come_back_as_stock_and_a_typo_sized_extra_is_refused(link):
+    e = link
+    entry(e, "F1", QTY)
+    approve(e, "F1")
+    i = plan(e, qty=QTY, ret=None, source="COMPLETED")
+    fulfilled(e, i)
+    dispatched(e, i, qty=QTY)
+    sec_in(e, i)
+    with refused(409, "typing error"):
+        counted(e, i, good=QTY * 3)
+    assert trip(e, "DC-77").status == "AT_VENDOR"            # nothing was kept
+    e.db.expire_all()
+    assert e.wo.physical_wo_qty == QTY
+    counted(e, i, good=QTY + 3)
+    assert trip(e, "DC-77").received_qty == QTY + 3
+    e.db.expire_all()
+    assert e.wo.physical_wo_qty == QTY + 3
+    counted_once(e, QTY + 3)
+
+
 # ------------------------------------------------------------------------------------------- safety
 def test_a_replayed_event_changes_nothing(link):
     e = link

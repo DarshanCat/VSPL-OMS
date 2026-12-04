@@ -122,7 +122,7 @@ def wo_qty(e):
     return e.db.query(WorkOrder).filter(WorkOrder.id == e.wo.id).one().physical_wo_qty
 
 
-def counted_once(e):
+def counted_once(e, total=QTY):
     e.db.expire_all()
     wips = e.db.query(StageWIP).filter(StageWIP.work_order_id == e.wo.id).all()
     disps = e.db.query(VendorDispatch).filter(VendorDispatch.work_order_id == e.wo.id).all()
@@ -132,7 +132,7 @@ def counted_once(e):
     live = sum((w.inproc_qty or 0) + (w.onhand_qty or 0) for w in wips)
     rejected = sum(w.rejected_qty or 0 for w in wips)
     wo_now = e.db.query(WorkOrder).filter(WorkOrder.id == e.wo.id).one()
-    assert live + rejected + at_vendor + vendor_scrap == wo_now.physical_wo_qty == QTY
+    assert live + rejected + at_vendor + vendor_scrap == wo_now.physical_wo_qty == total
     rec = OMSIntegrationService.reconcile_work_order(e.db, wo_now)
     assert rec.is_balanced, rec.details
 
