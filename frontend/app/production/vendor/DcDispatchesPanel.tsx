@@ -25,6 +25,24 @@ const dt = (iso?: string | null) => {
   return isNaN(d.getTime()) ? "" : d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 };
 
+// MRB position of a dispatch, for SCM: clear (every review of the returned pieces is decided), pending (pieces are back at
+// the gate and MRB has not finished), or not applicable / not back yet.
+type MrbKey = "CLEAR" | "PENDING" | "NA" | "WAITING";
+function mrbOf(i: DcIntent): { key: MrbKey; label: string; cls: string } | null {
+  if (i.status === "CANCELLED") return null;
+  if (i.status === "MRB_DONE" || i.status === "APPROVED") {
+    return i.mrb_applicable
+      ? { key: "CLEAR", label: "MRB clear", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300" }
+      : { key: "NA", label: "No MRB needed", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300" };
+  }
+  if (i.status === "RECEIVED") {
+    return i.mrb_applicable
+      ? { key: "PENDING", label: "MRB pending", cls: "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300" }
+      : { key: "NA", label: "No MRB needed", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300" };
+  }
+  return { key: "WAITING", label: "Not back yet", cls: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" };
+}
+
 function Progress({ i }: { i: DcIntent }) {
   if (i.status === "CANCELLED") {
     return <span className="rounded-md bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-600 dark:text-zinc-300" title={i.cancel_reason || ""}>Cancelled</span>;
@@ -60,17 +78,22 @@ export function DcDispatchesPanel() {
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [mrbFilter, setMrbFilter] = useState<"ALL" | "PENDING" | "CLEAR">("ALL");
 
   // Search across work order, part, DC number, vendor, process, gates and status. Every word typed must match.
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (words.length === 0) return rows;
-    return rows.filter((i) => {
+    const base = mrbFilter === "ALL" ? rows : rows.filter((i) => {
+      const k = mrbOf(i)?.key;
+      return mrbFilter === "PENDING" ? k === "PENDING" : k === "CLEAR" || k === "NA";
+    });
+    if (words.length === 0) return base;
+    return base.filter((i) => {
       const hay = [i.wo_number, i.part_number, i.dc_number, i.vendor_name, i.process_name, i.stage, i.target_return_stage, i.status, String(i.qty)]
         .filter(Boolean).join(" ").toLowerCase();
       return words.every((w) => hay.includes(w));
     });
-  }, [rows, q]);
+  }, [rows, q, mrbFilter]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -138,7 +161,15 @@ export function DcDispatchesPanel() {
             </button>
           )}
         </div>
-        {q.trim() && <span className="text-[11px] font-semibold text-zinc-500">Showing {shown.length} of {rows.length}</span>}
+        <div className="flex items-center gap-1 text-xs font-bold" role="group" aria-label="Filter by MRB">
+          {(["ALL", "PENDING", "CLEAR"] as const).map((f) => (
+            <button key={f} type="button" onClick={() => setMrbFilter(f)}
+              className={`rounded-lg px-2.5 py-1.5 ${mrbFilter === f ? "bg-purple-600 text-white" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
+              {f === "ALL" ? "All MRB" : f === "PENDING" ? "MRB pending" : "MRB clear"}
+            </button>
+          ))}
+        </div>
+        {(q.trim() || mrbFilter !== "ALL") && <span className="text-[11px] font-semibold text-zinc-500">Showing {shown.length} of {rows.length}</span>}
       </div>
 
       {error && (
@@ -154,7 +185,7 @@ export function DcDispatchesPanel() {
       )}
 
       <div className="overflow-x-auto p-4">
-        <table className="w-full min-w-[1040px] text-left text-xs">
+        <table className="w-full min-w-[1140px] text-left text-xs">
           <thead>
             <tr className="border-b border-zinc-200 dark:border-zinc-800 text-[10px] font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
               <th className="py-2 pr-3">Work order</th>
@@ -162,14 +193,15 @@ export function DcDispatchesPanel() {
               <th className="py-2 px-3 text-right">Pieces</th>
               <th className="py-2 px-3">Vendor / process</th>
               <th className="py-2 px-3">DC</th>
+              <th className="py-2 px-3">MRB</th>
               <th className="py-2 px-3">Progress</th>
               <th className="py-2 pl-3" />
             </tr>
           </thead>
           <tbody>
             {shown.length === 0 ? (
-              <tr><td colSpan={7} className="py-8 text-center text-zinc-500">
-                {loading ? "Loading..." : rows.length > 0 ? "No dispatch matches your search." : "Nothing here yet. Send pieces to a vendor from Production Entry, At Vendor."}
+              <tr><td colSpan={8} className="py-8 text-center text-zinc-500">
+                {loading ? "Loading..." : rows.length > 0 ? "No dispatch matches your search or filter." : "Nothing here yet. Send pieces to a vendor from Production Entry, At Vendor."}
               </td></tr>
             ) : shown.map((i) => (
               <tr key={i.id} className="border-b border-zinc-100 dark:border-zinc-800/60 last:border-0 align-top">
@@ -199,6 +231,9 @@ export function DcDispatchesPanel() {
                   )}
                   {i.outbound_pending > 0 && <div className="mt-1 text-[10px] font-semibold text-amber-600" title={i.outbound_error || ""}>{i.outbound_pending} message waiting for DC</div>}
                   {i.status === "MRB_DONE" && <div className="mt-1 text-[10px] font-sans text-zinc-500">Good {i.reviewed_ok}{i.reviewed_reject ? ` · rej ${i.reviewed_reject}` : ""}{i.reviewed_scrap ? ` · scrap ${i.reviewed_scrap}` : ""}</div>}
+                </td>
+                <td className="py-3 px-3">
+                  {(() => { const m = mrbOf(i); return m ? <span className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] font-bold ${m.cls}`}>{m.label}</span> : null; })()}
                 </td>
                 <td className="py-3 px-3"><Progress i={i} /></td>
                 <td className="py-3 pl-3 text-right whitespace-nowrap">
