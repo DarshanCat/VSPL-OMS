@@ -68,8 +68,17 @@ class SalesOpsSummary(BaseModel):
     today_gap_value: float = 0.0
     at_vendor_count: int = 0
 
+class SalesOpsStageRow(BaseModel):
+    stage: str            # F1, F2, F3, SP, FI, PACKING, DISPATCH, VENDOR, BSR, DISPATCHED
+    label: str
+    wo_count: int = 0
+    pieces: int = 0
+
+
 class SalesOpsDailyReportResponse(BaseModel):
     target_date: Optional[date] = None
     filter_preset: str = "today"
     summary: SalesOpsSummary
+    stage_summary: List[SalesOpsStageRow] = []
+    completed_wo_count: int = 0       # orders whose every piece is in BSR or dispatched
     items: List[SalesOpsDailyItem]

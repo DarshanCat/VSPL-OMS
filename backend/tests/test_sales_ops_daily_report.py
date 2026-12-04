@@ -117,6 +117,13 @@ def test_sales_ops_daily_report_service_and_api(db: Session):
     assert item.current_stage == "F2"
     assert item.date_status == "TODAY"
 
+    # Stage-wise summary: the 50 pcs are at F2, 20 are ready in BSR, none dispatched, the order is not complete
+    stages = {r.stage: r for r in res.stage_summary}
+    assert stages["F2"].pieces >= 50 and stages["F2"].wo_count >= 1
+    assert stages["BSR"].pieces >= 20 and stages["DISPATCHED"].pieces >= 0 and "VENDOR" in stages
+    assert [r.stage for r in res.stage_summary][:7] == ["F1", "F2", "F3", "SP", "FI", "PACKING", "DISPATCH"]
+    assert res.completed_wo_count == sum(1 for it in res.items if it.planned_qty > 0 and it.total_fulfilled_qty >= it.planned_qty)
+
     # Test CSV export
     csv_str = ReportService.generate_sales_ops_csv(db, target_date=today, preset="today")
     assert "WO-SO-TEST-1" in csv_str

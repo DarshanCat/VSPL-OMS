@@ -479,6 +479,37 @@ export default function SalesOpsDailyReportPage() {
           </div>
         </div>
 
+        {/* Stage-wise status: work orders and pieces in each stage, at vendor, and completed */}
+        {report?.stage_summary && report.stage_summary.length > 0 && (
+          <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider">Stage-wise status</h2>
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                {(report?.completed_wo_count ?? 0).toLocaleString()} of {summary.total_orders.toLocaleString()} work orders fully complete
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-10">
+              {report.stage_summary.map((r) => {
+                const done = r.stage === "BSR" || r.stage === "DISPATCHED";
+                const tone = done
+                  ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/60 dark:bg-emerald-950/20"
+                  : r.stage === "VENDOR"
+                    ? "border-purple-200 bg-purple-50/50 dark:border-purple-900/60 dark:bg-purple-950/20"
+                    : "border-zinc-200 bg-zinc-50/60 dark:border-zinc-800 dark:bg-zinc-950/30";
+                return (
+                  <div key={r.stage} className={`rounded-xl border p-2.5 ${tone}`}>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">{r.label}</div>
+                    <div className="mt-0.5 text-lg font-black text-zinc-900 dark:text-zinc-100">
+                      {r.pieces.toLocaleString()} <span className="text-[10px] font-semibold text-zinc-500">pcs</span>
+                    </div>
+                    <div className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">{r.wo_count.toLocaleString()} WOs</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Main Data Table */}
         <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm overflow-hidden">
           <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
