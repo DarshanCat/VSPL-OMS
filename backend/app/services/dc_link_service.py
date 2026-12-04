@@ -38,6 +38,7 @@ from app.models.dc_intent import DcIntegrationEvent, DcIntentReview, DcOutboundE
 from app.models.mrb import MRBReview
 from app.models.production import ProductionUpdate
 from app.models.setup_planning import WOHeat
+from app.models.production_movement import StageWIP
 from app.models.user import User, UserRole
 from app.models.vendor import VendorDispatch
 from app.models.work_order import WORoute, WorkOrder
@@ -559,6 +560,38 @@ class DcLinkService:
         return DcLinkService._reply(i)
 
     @staticmethod
+    def _add_extra_pieces(db: Session, i: VendorDispatchIntent, trip: VendorDispatch, extra: int, dc_number: str) -> None:
+        """Store counted more than was sent (the vendor made extra pieces). The extra pieces are added to the work order, the
+        same way F1 excess production is: released quantity, the dispatch gate's entered pieces and every route target go up,
+        and the trip now covers them, so the normal receive counts everything once. Nothing is committed here: the return that
+        follows commits it, or refuses and keeps nothing. The order/PO quantity is not changed."""
+        sent = int(trip.dispatched_qty or 0)
+        if extra > sent:
+            raise _bad(f"Store counted {extra} pieces more than the {sent} sent for DC #{dc_number}; that looks like a typing error. "
+                       f"Check the count, or raise the work order quantity in Planning.", status.HTTP_409_CONFLICT)
+        wo = db.query(WorkOrder).filter(WorkOrder.id == i.work_order_id).with_for_update().first()
+        wip = db.query(StageWIP).filter(StageWIP.work_order_id == i.work_order_id, StageWIP.stage == trip.dispatch_stage).with_for_update().first()
+        if wo is None or wip is None:
+            raise _bad("The work order or its gate record was not found, so the extra pieces cannot be added.", status.HTTP_409_CONFLICT)
+        before = int(wo.physical_wo_qty or 0)
+        wo.physical_wo_qty = before + extra
+        wo.excess_qty = int(getattr(wo, "excess_qty", 0) or 0) + extra
+        for r in db.query(WORoute).filter(WORoute.work_order_id == wo.id).all():
+            r.stage_target_qty = wo.physical_wo_qty
+        wip.ent_qty = int(wip.ent_qty or 0) + extra
+        if trip.source_state == UNPROCESSED:
+            wip.inproc_qty = int(wip.inproc_qty or 0) + extra       # they come back to be counted as work done at the gate
+        else:
+            wip.ok_qty = int(wip.ok_qty or 0) + extra              # finished pieces: already produced, come back as stock
+        trip.dispatched_qty = sent + extra
+        i.qty = int(i.qty or 0) + extra
+        db.add(AuditLog(
+            user_id=None, user_name="DC Software (Store count)", action="VENDOR_EXTRA_PIECES", entity="WorkOrder", entity_id=wo.wo_number,
+            old_value=f"Released {before} pcs; {sent} sent on DC #{dc_number}",
+            new_value=f"Released {wo.physical_wo_qty} pcs (+{extra} extra from the vendor)",
+            details=f"Store counted {sent + extra} pcs against {sent} sent; the extra {extra} pcs were added to the work order. Order/PO quantity unchanged."))
+
+    @staticmethod
     def on_returned(db: Session, event_id: str, intent_id: str, dc_number: str, good_qty: int, rejected_qty: int,
                     scrap_qty: int, received_at: Optional[str], inward_dc_number: Optional[str]) -> Dict[str, Any]:
         """Store entry: the pieces it counted land at the gate chosen at Send, and the trip closes. SCM enters nothing."""
@@ -575,6 +608,9 @@ class DcLinkService:
         if good + scrap <= 0:
             raise _bad("The Store count must be more than zero.")
         svc = DcLinkService.service_user(db)
+        extra = good + scrap - _remaining(trip) if trip.status in ("AT_VENDOR", "PARTIALLY_RECEIVED") else 0
+        if extra > 0:
+            DcLinkService._add_extra_pieces(db, i, trip, extra, dc_number)
         first = i.status != "RECEIVED"
         # Will these pieces make a new entry at the receive gate (so MRB can review them)? Pieces that left unprocessed do
         # (they come back to be worked or are moved on to a later gate). Completed pieces returning to the same gate do not.
