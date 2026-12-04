@@ -111,7 +111,7 @@ def collect_items(db: Session, include: Optional[List[str]] = None) -> List[Dict
             price = schedules[str(o.schedule_id)].unit_price
         items.append({
             "source": "OAR", "ref": o.oar_number or "", "customer": o.customer.name if o.customer else "",
-            "po": o.customer_po, "part": o.part.part_number if o.part else "", "pending_qty": pending,
+            "po": o.customer_po, "part": o.part.part_number if o.part else "", "description": (o.part.description if o.part else "") or "", "pending_qty": pending,
             "unit_price": price, "value": round(pending * price, 2) if price else 0.0, "has_price": bool(price),
             "date": o.delivery_date or o.commitment_date,
             "total_qty": o.po_qty or 0, "oar_done_qty": o.po_qty or 0,          # an accepted order is an OAR that is done
@@ -127,7 +127,7 @@ def collect_items(db: Session, include: Optional[List[str]] = None) -> List[Dict
             price = l.unit_price or None
             items.append({
                 "source": "PO_LINE", "ref": p.po_number, "customer": p.customer.name if p.customer else "",
-                "po": p.po_number, "part": l.part.part_number if l.part else "", "pending_qty": remaining,
+                "po": p.po_number, "part": l.part.part_number if l.part else "", "description": (l.part.description if l.part else "") or "", "pending_qty": remaining,
                 "unit_price": price, "value": round(remaining * price, 2) if price else 0.0, "has_price": bool(price),
                 "date": l.required_date,
                 "total_qty": l.po_qty or 0, "oar_done_qty": covered.get(str(l.id), 0),   # pieces of the line already in OARs
@@ -143,6 +143,7 @@ def collect_items(db: Session, include: Optional[List[str]] = None) -> List[Dict
             items.append({
                 "source": "SCHEDULE", "ref": s.schedule_number, "customer": s.customer.name if s.customer else "",
                 "po": s.customer_schedule_ref or "", "part": s.part.part_number if s.part else "",
+                "description": (s.part.description if s.part else "") or "",
                 "pending_qty": s.scheduled_qty or 0, "unit_price": price, "value": float(value or 0),
                 "has_price": bool(value), "date": s.required_date,
                 "total_qty": s.scheduled_qty or 0, "oar_done_qty": 0,
@@ -162,10 +163,20 @@ def _oar_summary(by_source: Dict) -> Dict:
             "not_done_split": {"PO_LINE": pack("PO_LINE"), "SCHEDULE": pack("SCHEDULE")}}
 
 
-def build_report(db: Session, include: Optional[List[str]] = None, today: Optional[date] = None) -> Dict:
+def build_report(db: Session, include: Optional[List[str]] = None, today: Optional[date] = None, customer: Optional[str] = None) -> Dict:
     today = today or date.today()
     bks = buckets_for(today)
     items = collect_items(db, include)
+    # every customer with open orders (for the picker), before the one-customer filter
+    cust_totals: Dict[str, Dict] = {}
+    for it in items:
+        c = cust_totals.setdefault(it["customer"], {"customer": it["customer"], "count": 0, "value": 0.0, "qty": 0})
+        c["count"] += 1
+        c["value"] += it["value"]
+        c["qty"] += it["pending_qty"]
+    if customer:
+        want = customer.strip().lower()
+        items = [it for it in items if (it["customer"] or "").strip().lower() == want]
     def _new(key, label):
         return {"key": key, "label": label, "count": 0, "value": 0.0, "qty": 0,
                 "by_source": {src: {"count": 0, "value": 0.0} for src in SOURCES}}
@@ -205,6 +216,8 @@ def build_report(db: Session, include: Optional[List[str]] = None, today: Option
         "top_customers": [{**c, "value": round(c["value"], 2)} for c in top],
         "overdue": {"count": len(overdue), "value": round(sum(i["value"] for i in overdue), 2)},
         "no_price_count": sum(1 for i in items if not i["has_price"]),
+        "customer": customer or None,
+        "customers": [{**c, "value": round(c["value"], 2)} for c in sorted(cust_totals.values(), key=lambda c: (c["customer"] or "").lower())],
         "items": [{**i, "date": i["date"].isoformat() if i["date"] else None, "oar_status": _oar_label(i)}
                   for i in sorted(items, key=lambda x: (x["date"] or date.max, x["ref"]))],
     }
@@ -336,8 +349,8 @@ def _oar_label(it: Dict) -> str:
     return f"Partly ({done:,} of {total:,} pcs)" if done > 0 else "Not done"
 
 
-def export_report(db: Session, include: Optional[List[str]] = None, today: Optional[date] = None) -> bytes:
-    rep = build_report(db, include, today)
+def export_report(db: Session, include: Optional[List[str]] = None, today: Optional[date] = None, customer: Optional[str] = None) -> bytes:
+    rep = build_report(db, include, today, customer)
     d = date.fromisoformat(rep["as_of"])
     label = {b["key"]: b["label"] for b in rep["buckets"]}
     label["NODATE"] = "No delivery date"
@@ -345,13 +358,71 @@ def export_report(db: Session, include: Optional[List[str]] = None, today: Optio
     kpis = [("OPEN ORDERS", rep["total"]["count"], None), ("PENDING VALUE", rep["total"]["value"], INR_FORMAT),
             ("OVERDUE ORDERS", rep["overdue"]["count"], None), ("OVERDUE VALUE", rep["overdue"]["value"], INR_FORMAT)]
     periods = [{"cells": [b["label"], b["count"], b["value"], b["qty"]], "money": (3,)} for b in rep["buckets"]]
-    heads = ["Period", "Source", "Reference", "Customer", "PO / Schedule ref", "Part", "Pending Qty", "Unit Price", "Pending Value", "Delivery Date", "OAR"]
-    rows = [[label.get(it["bucket"], ""), src_name[it["source"]], it["ref"], it["customer"], it["po"], it["part"], it["pending_qty"],
+    heads = ["Period", "Source", "Reference", "Customer", "PO / Schedule ref", "Part", "Part Description", "Pending Qty", "Unit Price", "Pending Value", "Delivery Date", "OAR"]
+    rows = [[label.get(it["bucket"], ""), src_name[it["source"]], it["ref"], it["customer"], it["po"], it["part"], it.get("description", ""), it["pending_qty"],
              it["unit_price"], it["value"], date.fromisoformat(it["date"]) if it["date"] else None, _oar_label(it)] for it in rep["items"]]
-    return _build_workbook("Sales Order Status", f"As of {d.strftime('%d %b %Y')}  |  open pending orders by delivery month",
+    who = f" - {customer}" if customer else ""
+    return _build_workbook("Sales Order Status" + who, f"As of {d.strftime('%d %b %Y')}  |  open pending orders by delivery month" + (f"  |  customer: {customer}" if customer else ""),
                            kpis, periods, ["Period", "Open Orders", "Pending Value", "Pending Qty"], heads, rows,
-                           [22, 20, 16, 30, 20, 18, 12, 14, 16, 14, 22], {8: INR_FORMAT, 9: INR_FORMAT, 10: "DD-MMM-YYYY"},
+                           [22, 20, 16, 30, 20, 18, 34, 12, 14, 16, 14, 22], {9: INR_FORMAT, 10: INR_FORMAT, 11: "DD-MMM-YYYY"},
                            "Pending value by delivery month")
+
+
+def export_by_customer(db: Session, include: Optional[List[str]] = None, today: Optional[date] = None) -> bytes:
+    """One workbook for Sales: a Summary sheet (every customer) and one sheet of open orders per customer."""
+    rep = build_report(db, include, today)
+    d = date.fromisoformat(rep["as_of"])
+    src_name = {"OAR": "Accepted order", "PO_LINE": "PO line (no OAR)", "SCHEDULE": "Schedule (no OAR/PO)"}
+    wb = Workbook()
+    sm = wb.active
+    sm.title = "Summary"
+    sm["A1"] = "Open orders by customer"
+    sm["A1"].font = Font(size=16, bold=True)
+    sm["A2"] = f"As of {d.strftime('%d %b %Y')}"
+    sm.append([])
+    heads = ["Customer", "Open orders", "Pending qty", "Pending value", "Overdue orders", "Overdue value"]
+    sm.append(heads)
+    _style_header(sm, 4, len(heads))
+    by_c: Dict[str, List[Dict]] = defaultdict(list)
+    for it in rep["items"]:
+        by_c[it["customer"] or "(no customer)"].append(it)
+    names = sorted(by_c, key=str.lower)
+    for name in names:
+        its = by_c[name]
+        od = [i for i in its if i["date"] and i["date"] < rep["as_of"]]
+        sm.append([name, len(its), sum(i["pending_qty"] for i in its), round(sum(i["value"] for i in its), 2),
+                   len(od), round(sum(i["value"] for i in od), 2)])
+    for r in range(5, sm.max_row + 1):
+        sm.cell(r, 4).number_format = INR_FORMAT
+        sm.cell(r, 6).number_format = INR_FORMAT
+    for i, w in enumerate([36, 14, 14, 18, 16, 18], start=1):
+        sm.column_dimensions[get_column_letter(i)].width = w
+    used = {"Summary"}
+    dh = ["Source", "Reference", "PO / Schedule ref", "Part", "Part Description", "Pending Qty", "Unit Price", "Pending Value", "Delivery Date", "OAR"]
+    for name in names:
+        title = "".join(ch for ch in name if ch not in "[]:*?/\\")[:31] or "Customer"
+        base, n = title, 2
+        while title in used:
+            title = f"{base[:28]}_{n}"
+            n += 1
+        used.add(title)
+        ws = wb.create_sheet(title)
+        ws.append(dh)
+        _style_header(ws, 1, len(dh))
+        for it in by_c[name]:
+            ws.append([src_name[it["source"]], it["ref"], it["po"], it["part"], it.get("description", ""), it["pending_qty"], it["unit_price"],
+                       it["value"], date.fromisoformat(it["date"]) if it["date"] else None, _oar_label(it)])
+        for r in range(2, ws.max_row + 1):
+            ws.cell(r, 7).number_format = INR_FORMAT
+            ws.cell(r, 8).number_format = INR_FORMAT
+            ws.cell(r, 9).number_format = "DD-MMM-YYYY"
+        for i, w in enumerate([20, 16, 20, 18, 36, 12, 14, 16, 14, 22], start=1):
+            ws.column_dimensions[get_column_letter(i)].width = w
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(dh))}{max(ws.max_row, 2)}"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 # ------------------------------------------------------------------------------ schedule master

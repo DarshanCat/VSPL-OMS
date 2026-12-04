@@ -2753,6 +2753,7 @@ export interface SalesStatusItem {
   customer: string;
   po: string;
   part: string;
+  description?: string;                           // part description
   pending_qty: number;
   unit_price: number | null;
   value: number;
@@ -2769,11 +2770,16 @@ export interface SalesOrderStatus {
   top_customers: { customer: string; count: number; value: number }[];
   overdue: { count: number; value: number };
   no_price_count: number;
+  customer?: string | null;                       // the one customer the report is limited to
+  customers?: { customer: string; count: number; value: number; qty: number }[];   // every customer with open orders
   items: SalesStatusItem[];
 }
 
-export async function getSalesOrderStatus(sources?: string[]): Promise<SalesOrderStatus> {
-  const { data } = await api.get("/api/v1/sales/order-status", { params: sources && sources.length ? { sources: sources.join(",") } : {} });
+export async function getSalesOrderStatus(sources?: string[], customer?: string): Promise<SalesOrderStatus> {
+  const params: Record<string, string> = {};
+  if (sources && sources.length) params.sources = sources.join(",");
+  if (customer) params.customer = customer;
+  const { data } = await api.get("/api/v1/sales/order-status", { params });
   return data;
 }
 
@@ -2821,11 +2827,19 @@ async function downloadReportFile(path: string, params: Record<string, string>, 
   setTimeout(() => window.URL.revokeObjectURL(url), 15000);
 }
 
-export async function downloadSalesOrderStatusExcel(sources?: string[]): Promise<void> {
+export async function downloadSalesOrderStatusExcel(sources?: string[], customer?: string): Promise<void> {
+  const params: Record<string, string> = {};
+  if (sources && sources.length) params.sources = sources.join(",");
+  if (customer) params.customer = customer;
+  await downloadReportFile("/api/v1/sales/order-status.xlsx", params, "sales-order-status.xlsx");
+}
+
+// One workbook: a summary of every customer plus one sheet of open orders per customer
+export async function downloadSalesByCustomerExcel(sources?: string[]): Promise<void> {
   await downloadReportFile(
-    "/api/v1/sales/order-status.xlsx",
+    "/api/v1/sales/order-status-by-customer.xlsx",
     sources && sources.length ? { sources: sources.join(",") } : {},
-    "sales-order-status.xlsx",
+    "open-orders-by-customer.xlsx",
   );
 }
 
