@@ -471,11 +471,29 @@ class CustomerMasterService:
         customer = db.query(Customer).filter(Customer.id == req.id).first()
         if not customer:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found.")
-        for field in ("address", "gst", "contact_person", "email", "phone", "is_active"):
+        changes = []
+        if req.name is not None:
+            new_name = req.name.strip()
+            if not new_name:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer name cannot be empty.")
+            clash = db.query(Customer).filter(func.lower(Customer.name) == new_name.lower(), Customer.id != customer.id).first()
+            if clash:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Another customer is already named '{clash.name}'.")
+            if new_name != customer.name:
+                changes.append(f"name: {customer.name} -> {new_name}")
+                customer.name = new_name
+        # None = leave as is; an empty string clears the field.
+        for field in ("address", "gst", "contact_person", "email", "phone"):
             value = getattr(req, field)
             if value is not None:
-                setattr(customer, field, value)
-        _audit(db, current_user, "CUSTOMER_UPDATED", "Customer", str(customer.id))
+                value = value.strip() or None
+                if value != getattr(customer, field):
+                    changes.append(f"{field}: {getattr(customer, field) or '-'} -> {value or '-'}")
+                    setattr(customer, field, value)
+        if req.is_active is not None and req.is_active != customer.is_active:
+            changes.append(f"is_active: {customer.is_active} -> {req.is_active}")
+            customer.is_active = req.is_active
+        _audit(db, current_user, "CUSTOMER_UPDATED", "Customer", str(customer.id), details="; ".join(changes) or "no change")
         db.commit()
         db.refresh(customer)
         return _customer_out(customer)

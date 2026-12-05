@@ -2,8 +2,8 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/app/components/layout/AppShell";
-import { getMasterCustomers, createMasterCustomer, updateMasterCustomer, MasterCustomer } from "@/lib/api";
-import { UserPlus, AlertTriangle, Building2, Layers } from "lucide-react";
+import { getMasterCustomers, createMasterCustomer, updateMasterCustomer, getCurrentUserRoles, MasterCustomer } from "@/lib/api";
+import { UserPlus, AlertTriangle, Building2, Layers, Pencil } from "lucide-react";
 
 export default function CustomerMasterPage() {
   const [customers, setCustomers] = useState<MasterCustomer[]>([]);
@@ -20,6 +20,58 @@ export default function CustomerMasterPage() {
   const [createError, setCreateError] = useState("");
   const [creating, setCreating] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
+  // Only the Sales team may edit an existing customer (the server enforces it too).
+  const [canEdit, setCanEdit] = useState(false);
+  useEffect(() => { setCanEdit(getCurrentUserRoles().includes("sales")); }, []);
+
+  // Edit form: the customer code stays fixed (it is the key used by POs and schedules).
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editCode, setEditCode] = useState("");
+  const [eName, setEName] = useState("");
+  const [eGst, setEGst] = useState("");
+  const [eContact, setEContact] = useState("");
+  const [eEmail, setEEmail] = useState("");
+  const [ePhone, setEPhone] = useState("");
+  const [eAddress, setEAddress] = useState("");
+  const [editError, setEditError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  function startEdit(c: MasterCustomer) {
+    setEditId(c.id);
+    setEditCode(c.customer_code);
+    setEName(c.name || "");
+    setEGst(c.gst || "");
+    setEContact(c.contact_person || "");
+    setEEmail(c.email || "");
+    setEPhone(c.phone || "");
+    setEAddress(c.address || "");
+    setEditError("");
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editId) return;
+    setEditError("");
+    setSaving(true);
+    try {
+      // An empty box clears that field.
+      await updateMasterCustomer({
+        id: editId,
+        name: eName,
+        gst: eGst,
+        contact_person: eContact,
+        email: eEmail,
+        phone: ePhone,
+        address: eAddress,
+      });
+      setEditId(null);
+      await loadCustomers();
+    } catch (err: any) {
+      setEditError(err?.response?.data?.detail || "Could not save the customer.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function loadCustomers() {
     setLoading(true);
@@ -126,6 +178,44 @@ export default function CustomerMasterPage() {
           </form>
         </div>
 
+        {canEdit && editId && (
+          <div className="rounded-2xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 p-5 shadow-sm">
+            <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+              <Pencil className="h-4 w-4 text-amber-500" /> Edit Customer <span className="font-mono text-xs text-zinc-500">{editCode}</span>
+            </h3>
+            {editError && (
+              <div className="mt-3 flex items-start gap-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span>{editError}</span>
+              </div>
+            )}
+            <form onSubmit={handleSaveEdit} className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+              <input required placeholder="Customer name" value={eName} onChange={(e) => setEName(e.target.value)}
+                className="md:col-span-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 text-xs" />
+              <input placeholder="GST" value={eGst} onChange={(e) => setEGst(e.target.value)}
+                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 text-xs" />
+              <input placeholder="Contact person" value={eContact} onChange={(e) => setEContact(e.target.value)}
+                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 text-xs" />
+              <input type="email" placeholder="Email" value={eEmail} onChange={(e) => setEEmail(e.target.value)}
+                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 text-xs" />
+              <input placeholder="Phone" value={ePhone} onChange={(e) => setEPhone(e.target.value)}
+                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 text-xs" />
+              <input placeholder="Address" value={eAddress} onChange={(e) => setEAddress(e.target.value)}
+                className="md:col-span-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 text-xs" />
+              <div className="md:col-span-3 flex justify-end gap-2">
+                <button type="button" onClick={() => setEditId(null)}
+                  className="rounded-xl bg-zinc-100 dark:bg-zinc-800 px-4 py-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving}
+                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-500 disabled:opacity-60 transition-colors">
+                  {saving ? "Saving..." : "Save changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm overflow-hidden">
           <div className="p-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center gap-2">
             <Building2 className="h-4 w-4 text-zinc-500" />
@@ -175,14 +265,23 @@ export default function CustomerMasterPage() {
                           <Layers className="h-3 w-3" />
                           View Parts
                         </Link>
-                        <button
+                        {canEdit && <button
+                          type="button"
+                          onClick={() => startEdit(c)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+                          title="Edit this customer"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>}
+                        {canEdit && <button
                           type="button"
                           disabled={rowBusy === c.id}
                           onClick={() => handleToggleActive(c)}
                           className="rounded-lg bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors"
                         >
                           {c.is_active ? "Deactivate" : "Activate"}
-                        </button>
+                        </button>}
                       </div>
                     </td>
                   </tr>

@@ -907,6 +907,7 @@ export async function createMasterCustomer(payload: {
 
 export async function updateMasterCustomer(payload: {
   id: string;
+  name?: string;
   address?: string;
   gst?: string;
   contact_person?: string;

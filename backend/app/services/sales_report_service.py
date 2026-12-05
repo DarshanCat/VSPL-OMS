@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.models.dispatch import Dispatch
 from app.models.master_data import POLine, POMaster, POStatus, ScheduleMaster, ScheduleStatus
 from app.models.order import Order, OrderStatus
-from app.models.work_order import WorkOrder
+from app.models.work_order import WorkOrder, WorkOrderOARAllocation
 
 SOURCES = ("OAR", "PO_LINE", "SCHEDULE")
 TILE_COLOURS = ["C00000", "E36C09", "BF9000", "2E7D32", "1F4E78", "595959"]
@@ -89,8 +89,36 @@ def collect_items(db: Session, include: Optional[List[str]] = None) -> List[Dict
     # dispatched per order
     disp: Dict[str, int] = defaultdict(int)
     wo_order = {str(w.id): str(w.order_id) for w in db.query(WorkOrder.id, WorkOrder.order_id).all()}
+    wo_dispatched: Dict[str, int] = defaultdict(int)
     for d in db.query(Dispatch.work_order_id, Dispatch.dispatched_qty).all():
-        disp[wo_order.get(str(d[0]), "")] += d[1] or 0
+        wo_dispatched[str(d[0])] += d[1] or 0
+
+    # A merged work order covers several OARs: split its dispatches across them oldest-due first (same rule as
+    # work_order_service.get_wo_qty_share_for_order), instead of crediting all of it to the primary OAR.
+    all_orders = {str(x.id): x for x in db.query(Order).all()}
+    allocs_by_wo: Dict[str, list] = defaultdict(list)
+    for a in db.query(WorkOrderOARAllocation).all():
+        allocs_by_wo[str(a.work_order_id)].append(a)
+    for wid, qty in wo_dispatched.items():
+        allocs = allocs_by_wo.get(wid)
+        if not allocs:
+            disp[wo_order.get(wid, "")] += qty
+            continue
+
+        def _fifo(a):
+            od = all_orders.get(str(a.order_id))
+            return (
+                od.delivery_date if (od and od.delivery_date) else date.max,
+                od.created_at.replace(tzinfo=None) if (od and od.created_at) else datetime.min,
+                str(a.order_id),
+            )
+
+        allocs.sort(key=_fifo)
+        remaining = qty
+        for idx, a in enumerate(allocs):
+            take = remaining if idx == len(allocs) - 1 else min(remaining, max(a.allocated_qty or 0, 0))
+            remaining -= take
+            disp[str(a.order_id)] += take
 
     covered: Dict[str, int] = defaultdict(int)        # po_line id -> pieces already in OARs
     sched_has_oar = set()

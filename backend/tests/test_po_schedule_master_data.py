@@ -540,3 +540,39 @@ def test_schedule_update_price_and_details(client):
     assert del_resp.status_code == 200, del_resp.text
 
 
+
+
+def test_customer_can_be_edited_renamed_and_fields_cleared(client):
+    headers = _auth(_login(client, "ADMIN"))
+    sales = client.post("/api/v1/auth/login", json={"email": "sales@vspl.com", "password": "stage123"})
+    assert sales.status_code == 200, sales.text
+    sales_headers = _auth(sales.json()["access_token"])
+    a = client.post("/api/v1/masters/customers", headers=headers, json={
+        "customer_code": _unique_code("EDT"), "name": f"Edit Me {uuid.uuid4().hex[:6]}",
+        "gst": "29ABCDE1234F1Z5", "phone": "111", "email": "old@example.com"}).json()
+    other = client.post("/api/v1/masters/customers", headers=headers, json={
+        "customer_code": _unique_code("EDT"), "name": f"Other {uuid.uuid4().hex[:6]}"}).json()
+    new_name = f"Renamed {uuid.uuid4().hex[:6]}"
+    # only Sales may edit: Admin is refused
+    assert client.put("/api/v1/masters/customers", headers=headers, json={"id": a["id"], "phone": "5"}).status_code == 403
+    r = client.put("/api/v1/masters/customers", headers=sales_headers, json={
+        "id": a["id"], "name": f"  {new_name}  ", "phone": "999", "email": "", "address": "Plot 5, Peenya"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["name"] == new_name                      # trimmed
+    assert body["customer_code"] == a["customer_code"]   # the code never changes
+    assert body["phone"] == "999" and body["address"] == "Plot 5, Peenya"
+    assert body["email"] is None                         # empty string clears
+    assert body["gst"] == "29ABCDE1234F1Z5"              # not sent -> untouched
+    # a name that belongs to another customer, or an empty name, is refused
+    assert client.put("/api/v1/masters/customers", headers=sales_headers, json={"id": a["id"], "name": other["name"].upper()}).status_code == 400
+    assert client.put("/api/v1/masters/customers", headers=sales_headers, json={"id": a["id"], "name": "   "}).status_code == 400
+    # the change is in the audit trail
+    from app.core.database import SessionLocal
+    from app.models.audit import AuditLog
+    db = SessionLocal()
+    try:
+        log = db.query(AuditLog).filter(AuditLog.action == "CUSTOMER_UPDATED", AuditLog.entity_id == a["id"]).order_by(AuditLog.created_at.desc()).first()
+        assert log and "name:" in (log.details or "")
+    finally:
+        db.close()
