@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.api.deps import require_roles, get_current_user
 from app.models.user import User
-from app.core.roles import PLANNING_ROLES, PO_MASTER_VIEW_ROLES, PO_MASTER_EDIT_ROLES, CUSTOMER_MASTER_VIEW_ROLES
+from app.core.roles import PLANNING_ROLES, PO_MASTER_VIEW_ROLES, PO_MASTER_EDIT_ROLES, CUSTOMER_MASTER_VIEW_ROLES, CUSTOMER_MASTER_EDIT_ROLES
 from app.schemas.master_data import (
     CustomerCreate, CustomerUpdate, CustomerOut,
     POMasterCreate, POMasterUpdate, POMasterOut, POMergeRequest, POLinePriceUpdate,
@@ -55,7 +55,7 @@ def create_customer(
 def update_customer(
     payload: CustomerUpdate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles(*PLANNING_ROLES)),
+    user: User = Depends(require_roles(*CUSTOMER_MASTER_EDIT_ROLES)),
 ):
     return CustomerMasterService.update_customer(db, payload, current_user=user)
 

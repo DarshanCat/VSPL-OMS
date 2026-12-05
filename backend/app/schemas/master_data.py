@@ -20,6 +20,7 @@ class CustomerCreate(BaseModel):
 
 class CustomerUpdate(BaseModel):
     id: str
+    name: Optional[str] = Field(None, max_length=300)
     address: Optional[str] = Field(None, max_length=1000)
     gst: Optional[str] = Field(None, max_length=50)
     contact_person: Optional[str] = Field(None, max_length=200)
