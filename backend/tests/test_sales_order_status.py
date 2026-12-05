@@ -59,6 +59,23 @@ def test_oar_pending_value_dispatch_and_po_price_matching(env):
     assert {b["key"]: b for b in rep["buckets"]}["M1"]["value"] == 3000.0
 
 
+def test_dispatch_of_a_merged_work_order_is_split_across_its_oars(env):
+    from app.models.work_order import WorkOrderOARAllocation
+    _po(env, "PO-M", 100, 10.0, date(2026, 12, 5))
+    first = _order(env, "PO-M", 30, date(2026, 12, 1), ref="OAR-M1")      # due first
+    second = _order(env, "PO-M", 70, date(2026, 12, 20), ref="OAR-M2")
+    wo = mkwo(env, "WO-MERGED", qty=100)
+    wo.order_id = second.id                                               # primary OAR is the later one
+    env.db.add_all([WorkOrderOARAllocation(work_order_id=wo.id, order_id=first.id, allocated_qty=30),
+                    WorkOrderOARAllocation(work_order_id=wo.id, order_id=second.id, allocated_qty=70)])
+    env.db.add(Dispatch(work_order_id=wo.id, dispatched_qty=30, customer_po="PO-M"))
+    env.db.commit()
+    rep = svc.build_report(env.db, include=["OAR"], today=date(2026, 11, 26))
+    m1 = {b["key"]: b for b in rep["buckets"]}["M1"]
+    # 30 dispatched go to the OAR due first (30 pcs): it is fully dispatched and drops out; the 70-pc OAR is untouched
+    assert (m1["count"], m1["value"]) == (1, 700.0), m1
+
+
 def test_sources_are_never_double_counted(env):
     line = _po(env, "PO-C", 100, 10.0, date(2027, 1, 15))
     # nothing ordered yet: the PO line is the pending item
