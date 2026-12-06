@@ -284,6 +284,10 @@ def auto_migrate_schema():
         "ALTER TABLE customers ADD COLUMN IF NOT EXISTS email VARCHAR;",
         "ALTER TABLE customers ADD COLUMN IF NOT EXISTS phone VARCHAR;",
         "ALTER TABLE customers ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;",
+        "ALTER TABLE customers ADD COLUMN IF NOT EXISTS state_code VARCHAR(2);",
+        "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS sales_invoice_id UUID;",
+        "ALTER TABLE parts ADD COLUMN IF NOT EXISTS hsn_code VARCHAR;",
+        "ALTER TABLE parts ADD COLUMN IF NOT EXISTS gst_rate FLOAT;",
 
         # OAR demand-source linkage (PO vs Schedule) -- default 'po' makes every
         # existing OAR row correctly PO-sourced with no backfill needed.

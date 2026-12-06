@@ -12,6 +12,7 @@ class Dispatch(Base):
     client_request_id = Column(String, unique=True, nullable=True, index=True)
     customer_po = Column(String, nullable=True)
     invoice_number = Column(String, nullable=True, index=True)
+    sales_invoice_id = Column(GUID, ForeignKey("sales_invoices.id"), nullable=True, index=True)  # issued tax invoice this shipment is under
     dispatched_qty = Column(Integer, nullable=False)
     dispatch_date = Column(DateTime(timezone=True), server_default=func.now())
     created_by = Column(GUID, ForeignKey("users.id"), nullable=True)

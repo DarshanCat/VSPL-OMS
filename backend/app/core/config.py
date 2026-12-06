@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # DC Software <-> OMS vendor dispatch sync (SCM plans a dispatch, DC creates / dispatches / receives it, OMS follows).
     # Off = today's behaviour: no screen, no outbound call, and the inbound endpoints answer 503.
     DC_INTEGRATION_ENABLED: bool = False
+    # Dispatch needs an ISSUED tax invoice (docs/INVOICE_GENERATOR_ARCHITECTURE.md). Off = a typed invoice number is still accepted.
+    INVOICE_REQUIRED_BEFORE_DISPATCH: bool = False
     DC_INBOUND_TOKEN: str = ""    # the x-dc-token header on every call DC Software makes into OMS
     # OMS -> MMS rejected-material notices (docs/oms-mms-contract.md). Off = nothing is queued or sent.
     # OMS signs in to MMS as its own Google service account (ID token for MMS_API_AUDIENCE); no shared passwords.

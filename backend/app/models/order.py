@@ -1,7 +1,7 @@
 import enum
 import re
 import uuid
-from sqlalchemy import Column, String, Integer, Date, Enum, DateTime, ForeignKey, Boolean
+from sqlalchemy import Column, String, Integer, Date, Enum, DateTime, ForeignKey, Boolean, Float
 from sqlalchemy.orm import Session, relationship
 from sqlalchemy.sql import func
 from app.core.database import Base, GUID
@@ -19,6 +19,7 @@ class Customer(Base):
     name = Column(String, nullable=False)
     address = Column(String, nullable=True)
     gst = Column(String, nullable=True)
+    state_code = Column(String(2), nullable=True)   # GST state code: CGST+SGST vs IGST on invoices
     contact_person = Column(String, nullable=True)
     email = Column(String, nullable=True)
     phone = Column(String, nullable=True)
@@ -31,6 +32,8 @@ class Part(Base):
     part_number = Column(String, unique=True, nullable=False)
     grade = Column(String)
     description = Column(String)
+    hsn_code = Column(String, nullable=True)       # for tax invoices
+    gst_rate = Column(Float, nullable=True)        # percent
     orders = relationship("Order", back_populates="part")
 
 

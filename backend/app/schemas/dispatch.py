@@ -27,7 +27,8 @@ class DispatchQueueItem(BaseModel):
 class DispatchRequest(BaseModel):
     wo_number: str
     customer_po: Optional[str] = Field(None, max_length=200)
-    invoice_number: str = Field(..., max_length=200, description="Invoice Number e.g. INV-2026-001")
+    invoice_number: Optional[str] = Field(None, max_length=200, description="Invoice Number e.g. INV-2026-001. Ignored when sales_invoice_id is given.")
+    sales_invoice_id: Optional[str] = Field(None, description="An ISSUED tax invoice that covers this work order; its number and rate are used")
     # Value of this dispatch line on the invoice (optional; Accounts can set it later).
     invoice_amount: Optional[Decimal] = Field(None, ge=0, le=Decimal("9999999999.99"), max_digits=14, decimal_places=2)
     dispatched_quantity: int = Field(..., gt=0, le=1_000_000, description="Quantity to dispatch")

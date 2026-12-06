@@ -43,7 +43,7 @@ const SUPERVISOR_HREFS: Partial<Record<StageKey, string[]>> = {
   // Packing: pack, hand over into BSR (entry / move locked to Packing), see BSR stock.
   PACKING: ["/my-work", "/packing", "/bsr", "/production/entry", "/production/move", "/training/work-instructions"],
   // Dispatch: ship from BSR (Dispatch Center), see BSR stock and the Packing queue.
-  DISPATCH: ["/dispatch", "/bsr", "/packing", "/training/work-instructions"],
+  DISPATCH: ["/dispatch", "/accounts/invoices", "/bsr", "/packing", "/training/work-instructions"],
 };
 
 // Manager: every stage F1 -> Dispatch, plus own-stage plan dates.
@@ -128,7 +128,7 @@ export function resolveWorkspace(roles: (string | null | undefined)[]): Workspac
       hrefs: [
         "/my-work", "/production/entry", "/production/vendor", "/production/tracking",
         "/packing", "/bsr", "/dispatch",
-        "/sales/po-cycle", "/accounts/payments",
+        "/sales/po-cycle", "/accounts/payments", "/accounts/invoices",
         "/oms", "/reports/sales-ops", "/reports",
       ],
     };
@@ -138,7 +138,7 @@ export function resolveWorkspace(roles: (string | null | undefined)[]): Workspac
       key: "ACCOUNTS",
       label: "Accounts",
       home: "/accounts/payments",
-      hrefs: ["/accounts/payments", "/sales/po-cycle", "/dispatch", "/reports/sales-ops", "/reports/rejections", "/reports", "/dashboard"],
+      hrefs: ["/accounts/payments", "/accounts/invoices", "/sales/po-cycle", "/dispatch", "/reports/sales-ops", "/reports/rejections", "/reports", "/dashboard"],
     };
   }
   return null;
