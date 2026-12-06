@@ -22,6 +22,8 @@ param(
     # Also rebuild the frontend from <SourceRoot>/frontend and put it on top of the production image
     # (the frontend source must be production's source plus the new changes).
     [switch]$Frontend,
+    # Extra Python packages to install on top of the production image (e.g. a new dependency of the deployed files).
+    [string[]]$Pip = @(),
     [switch]$Yes
 )
 $ErrorActionPreference = "Stop"
@@ -116,7 +118,8 @@ COPY --from=frontend-builder /app/frontend/public /app/frontend/public
     $df += "`nCOPY overlay/ /app/`n"
     [System.IO.File]::WriteAllText((Join-Path $ctx "Dockerfile"), $df.Replace("`r`n", "`n"))
 } else {
-    "FROM $prodImage`nCOPY overlay/ /app/" | Set-Content (Join-Path $ctx "Dockerfile")
+    $pipLine = if ($Pip.Count -gt 0) { "RUN pip install --no-cache-dir " + ($Pip -join " ") + "`n" } else { "" }
+    "FROM $prodImage`n${pipLine}COPY overlay/ /app/" | Set-Content (Join-Path $ctx "Dockerfile")
 }
 $newImage = "${AR}:safe-$stamp"
 gcloud builds submit $ctx --tag $newImage --project=$PROJECT | Out-Null
