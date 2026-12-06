@@ -16,6 +16,7 @@ from app.models.order import Order, Customer, Part, OrderStatus
 from app.models.master_data import POMaster, POLine, ScheduleMaster, POStatus
 from app.models.customer_part_mapping import CustomerPartMapping
 from app.models.audit import AuditLog
+from app.core.config import settings
 from app.models.user import User
 from app.schemas.dispatch import (
     DispatchQueueItem, DispatchRequest, DispatchResponse, DispatchHistoryItem,
@@ -92,10 +93,15 @@ class DispatchService:
 
     @staticmethod
     def execute_dispatch(db: Session, req: DispatchRequest, current_user: Optional[User] = None) -> DispatchResponse:
-        if not req.invoice_number or not req.invoice_number.strip():
+        if not req.sales_invoice_id and (not req.invoice_number or not req.invoice_number.strip()):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invoice Number is required before dispatch can be completed."
+                detail="An issued tax invoice (or an invoice number) is required before dispatch can be completed."
+            )
+        if not req.sales_invoice_id and settings.INVOICE_REQUIRED_BEFORE_DISPATCH:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Create and issue the tax invoice first (Dispatch Center > Create Invoice), then dispatch against it."
             )
 
         # 1. Idempotency Check
@@ -137,6 +143,12 @@ class DispatchService:
                 detail=(f"OAR '{wo_order.oar_number}' is schedule-based and not matched to a customer PO yet. "
                         f"Match the PO in PO Matching before dispatching WO '{req.wo_number}'."),
             )
+
+        linked_invoice = linked_line = None
+        if req.sales_invoice_id:
+            from app.services.sales_invoice_service import resolve_for_dispatch
+            linked_invoice, linked_line = resolve_for_dispatch(db, req.sales_invoice_id, wo, req.dispatched_quantity)
+            req = req.model_copy(update={"invoice_number": linked_invoice.invoice_number, "unit_price": float(linked_line.rate)})
 
         packing_rec = db.query(PackingRecord).filter(PackingRecord.work_order_id == wo.id).with_for_update().first()
         ready_qty = packing_rec.ready_for_dispatch_qty if packing_rec else 0
@@ -244,9 +256,13 @@ class DispatchService:
             vehicle_number=req.vehicle_number,
             transporter=req.transporter,
             remarks=req.remarks,
-            created_by=current_user.id if current_user else None
+            created_by=current_user.id if current_user else None,
+            sales_invoice_id=linked_invoice.id if linked_invoice is not None else None,
         )
         db.add(dispatch_entry)
+        if linked_invoice is not None:
+            from app.services.sales_invoice_service import mark_line_dispatched
+            mark_line_dispatched(db, linked_invoice, linked_line)
 
         OMSIntegrationService.recompute_work_order(db, wo)
 

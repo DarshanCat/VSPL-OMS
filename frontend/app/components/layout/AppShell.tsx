@@ -342,6 +342,12 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ["admin", "ceo", "sales", "accounts", "planner", "scm"],
       },
       {
+        name: "Tax Invoices",
+        href: "/accounts/invoices",
+        icon: <Wallet className="h-4 w-4 text-emerald-500" />,
+        roles: ["admin", "accounts", "sales", "dispatch", "scm", "ceo", "planner"],
+      },
+      {
         name: "Invoices & Payments",
         href: "/accounts/payments",
         icon: <Wallet className="h-4 w-4 text-indigo-500" />,

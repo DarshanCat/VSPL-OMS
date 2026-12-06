@@ -27,6 +27,7 @@ import { Modal } from "@/app/components/ui/Modal";
 import {
   getDispatchQueue,
   executeDispatch,
+  getIssuedInvoicesForWO,
   getDispatchHistory,
   updateInvoicePayment,
   lookupProductPricing,
@@ -50,6 +51,9 @@ export default function DispatchPage() {
   const [selectedItem, setSelectedItem] = useState<any>(null);
   const [invoiceNo, setInvoiceNo] = useState("");
   const [invoiceAmount, setInvoiceAmount] = useState("");
+  // Issued tax invoices that cover the selected work order (Accounts > Tax Invoices). When there is one, dispatch is made against it.
+  const [issuedInvs, setIssuedInvs] = useState<{ id: string; invoice_number: string; qty: number; rate: number; grand_total: number }[]>([]);
+  const [salesInvoiceId, setSalesInvoiceId] = useState("");
   const [dispatchQty, setDispatchQty] = useState<number | "">("");
   const [unitPrice, setUnitPrice] = useState<number | "">("");
   const [vehicleNo, setVehicleNo] = useState("");
@@ -118,10 +122,26 @@ export default function DispatchPage() {
     const invCount = history.length + 1;
     setInvoiceNo(`INV-2026-${String(invCount).padStart(4, "0")}`);
     setInvoiceAmount("");
+    setIssuedInvs([]);
+    setSalesInvoiceId("");
     setVehicleNo("KA-04-E-8821");
     setTransporter("VRL Logistics Express");
     setRemarks("");
     setModalError("");
+
+    // An issued tax invoice decides quantity and rate; skip the PO price lookup in that case.
+    try {
+      const invs = await getIssuedInvoicesForWO(item.wo_number);
+      setIssuedInvs(invs);
+      if (invs.length > 0) {
+        setSalesInvoiceId(invs[0].id);
+        setDispatchQty(invs[0].qty);
+        setUnitPrice(invs[0].rate);
+        return;
+      }
+    } catch {
+      setIssuedInvs([]);
+    }
 
     // Auto-fetch price from PO
     try {
@@ -157,8 +177,8 @@ export default function DispatchPage() {
       return;
     }
 
-    if (!invoiceNo.trim()) {
-      setModalError("Invoice Number is mandatory for dispatch.");
+    if (!salesInvoiceId && !invoiceNo.trim()) {
+      setModalError("Select an issued tax invoice (or enter an invoice number) before dispatch.");
       return;
     }
 
@@ -168,7 +188,8 @@ export default function DispatchPage() {
     try {
       const res = await executeDispatch({
         wo_number: selectedItem.wo_number,
-        invoice_number: invoiceNo.trim(),
+        invoice_number: salesInvoiceId ? undefined : invoiceNo.trim(),
+        sales_invoice_id: salesInvoiceId || undefined,
         dispatched_quantity: qty,
         unit_price: unitPrice !== "" ? Number(unitPrice) : undefined,
         customer_po: selectedItem.customer_po,
@@ -879,22 +900,48 @@ export default function DispatchPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                {issuedInvs.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-zinc-900 dark:text-zinc-100">Tax Invoice *</label>
+                    <select
+                      value={salesInvoiceId}
+                      onChange={(e) => {
+                        const inv = issuedInvs.find((i) => i.id === e.target.value);
+                        setSalesInvoiceId(e.target.value);
+                        if (inv) { setDispatchQty(inv.qty); setUnitPrice(inv.rate); }
+                      }}
+                      className="mt-1.5 w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs font-mono font-bold focus:border-emerald-500 focus:outline-none"
+                    >
+                      {issuedInvs.map((i) => (
+                        <option key={i.id} value={i.id}>{i.invoice_number} — {i.qty} pcs @ ₹{i.rate}</option>
+                      ))}
+                    </select>
+                    <p className="text-[10px] text-emerald-600">Dispatch is made against this issued invoice; quantity and rate follow it.</p>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-amber-300/60 bg-amber-50 dark:bg-amber-950/30 p-2 text-[10px] text-amber-800 dark:text-amber-300">
+                    No issued tax invoice for this work order yet.{" "}
+                    <a href="/accounts/invoices" className="font-bold underline">Create and issue the invoice</a>, then come back. A typed number below still works while the invoice step is optional.
+                  </div>
+                )}
+                <label className="text-xs font-bold text-zinc-900 dark:text-zinc-100" hidden={issuedInvs.length > 0}>
                   Invoice Number *
                 </label>
                 <input
                   type="text"
-                  required
+                  required={issuedInvs.length === 0}
+                  hidden={issuedInvs.length > 0}
                   value={invoiceNo}
                   onChange={(e) => setInvoiceNo(e.target.value)}
                   placeholder="e.g. INV-2026-0082"
                   className="mt-1.5 w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs font-mono font-bold text-zinc-900 dark:text-zinc-50 focus:border-emerald-500 focus:outline-none"
                 />
-                <label htmlFor="invoice-amount" className="mt-3 block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                <label htmlFor="invoice-amount" hidden={issuedInvs.length > 0} className="mt-3 block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                   Invoice Value for this line (₹)
                 </label>
                 <input
                   id="invoice-amount"
+                  hidden={issuedInvs.length > 0}
                   type="number"
                   step="0.01"
                   min="0"
@@ -915,6 +962,7 @@ export default function DispatchPage() {
                   required
                   min={1}
                   max={selectedItem?.ready_for_dispatch_qty}
+                  readOnly={issuedInvs.length > 0}
                   value={dispatchQty}
                   onChange={(e) => setDispatchQty(e.target.value === "" ? "" : Number(e.target.value))}
                   className="mt-1.5 w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs font-mono font-extrabold text-emerald-600 focus:border-emerald-500 focus:outline-none"

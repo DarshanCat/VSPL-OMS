@@ -14,6 +14,7 @@ from app.models.planning import StageLeadTime
 from app.models.setup_planning import PlanningSetup, WOHeat, PlanImport, PlanImportRow, WOSetupSplit, PlanningCalendarDay, PlanningCapacity
 from app.models.activity import ActivityLog
 from app.models.accounts import CustomerInvoice, InvoicePayment
+from app.models.sales_invoice import CompanyProfile, InvoiceSeries, SalesInvoice, SalesInvoiceLine
 from app.models.master_data import (
     POMaster, POLine, ScheduleMaster, POScheduleMatch,
     POStatus, ScheduleStatus, OrderSourceType, OARPOStatus

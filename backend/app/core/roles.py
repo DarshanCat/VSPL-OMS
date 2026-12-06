@@ -176,3 +176,8 @@ CUSTOMER_MASTER_EDIT_ROLES = (UserRole.SALES,)
 
 # Sales order status dashboard (daily sales meeting): Sales department and Admin only.
 SALES_DASHBOARD_ROLES = (UserRole.ADMIN, UserRole.SALES)
+
+# Tax invoices raised before dispatch: Sales, Accounts and Dispatch prepare/issue; Admin and Accounts cancel.
+INVOICE_ISSUE_ROLES = (UserRole.ADMIN, UserRole.ACCOUNTS, UserRole.SALES, UserRole.DISPATCH) + DISPATCH_STAGE_ROLES
+INVOICE_CANCEL_ROLES = (UserRole.ADMIN, UserRole.ACCOUNTS)
+INVOICE_VIEW_ROLES = INVOICE_ISSUE_ROLES + (UserRole.CEO, UserRole.SCM, UserRole.PLANNER)

@@ -641,7 +641,8 @@ export async function getDispatchQueue() {
 
 export async function executeDispatch(payload: {
   wo_number: string;
-  invoice_number: string;
+  invoice_number?: string;
+  sales_invoice_id?: string;
   dispatched_quantity: number;
   unit_price?: number;
   payment_status?: string;
@@ -3020,5 +3021,166 @@ export async function closeShortDcIntent(id: string, reason: string): Promise<Dc
 }
 export async function approveDcIntent(id: string): Promise<DcIntent> {
   const { data } = await api.post(`/api/v1/vendor/intents/${encodeURIComponent(id)}/approve`);
+  return data;
+}
+
+// ---------------------------------------------------------------------------
+// Tax invoices raised before dispatch (docs/INVOICE_GENERATOR_ARCHITECTURE.md)
+// ---------------------------------------------------------------------------
+export interface EligibleInvoiceWO {
+  work_order_id: string;
+  wo_number: string;
+  oar_number?: string | null;
+  customer_id?: string | null;
+  customer_code?: string | null;
+  customer_po?: string | null;
+  part_number?: string | null;
+  customer_part_number?: string | null;
+  ready_qty: number;
+  already_invoiced_qty: number;
+  available_qty: number;
+  unit_price: number;
+  po_matched: boolean;
+  blocked_reason?: string | null;
+}
+
+export interface SalesInvoiceLine {
+  line_no: number;
+  work_order_id: string;
+  wo_number?: string | null;
+  oar_number?: string | null;
+  part_number?: string | null;
+  customer_part_number?: string | null;
+  description?: string | null;
+  hsn_code?: string | null;
+  qty: number;
+  unit: string;
+  rate: number;
+  amount: number;
+  gst_rate?: number | null;
+}
+
+export interface SalesInvoice {
+  id: string;
+  invoice_number?: string | null;
+  status: "DRAFT" | "ISSUED" | "CANCELLED";
+  invoice_date?: string | null;
+  customer_id: string;
+  customer_code?: string | null;
+  seller_name?: string | null;
+  seller_gstin?: string | null;
+  bill_to_name?: string | null;
+  bill_to_gstin?: string | null;
+  bill_to_address?: string | null;
+  ship_to_address?: string | null;
+  place_of_supply?: string | null;
+  customer_po?: string | null;
+  transporter?: string | null;
+  vehicle_number?: string | null;
+  eway_bill_no?: string | null;
+  remarks?: string | null;
+  taxable_total: number;
+  cgst_total: number;
+  sgst_total: number;
+  igst_total: number;
+  round_off: number;
+  grand_total: number;
+  amount_in_words: string;
+  tax_mode?: "INTRA" | "INTER" | "NONE" | null;
+  lines: SalesInvoiceLine[];
+  issues: string[];
+  issued_by_name?: string | null;
+  issued_at?: string | null;
+  cancel_reason?: string | null;
+}
+
+export interface SalesInvoiceListItem {
+  id: string;
+  invoice_number?: string | null;
+  status: "DRAFT" | "ISSUED" | "CANCELLED";
+  invoice_date?: string | null;
+  customer_code?: string | null;
+  bill_to_name?: string | null;
+  lines_count: number;
+  grand_total: number;
+}
+
+export interface InvoiceHeaderInput {
+  place_of_supply?: string;
+  ship_to_address?: string;
+  transporter?: string;
+  vehicle_number?: string;
+  eway_bill_no?: string;
+  remarks?: string;
+  invoice_date?: string;
+}
+export interface InvoiceLineInput { work_order_id: string; qty: number; rate?: number }
+
+export interface CompanyProfile {
+  legal_name: string;
+  gstin?: string | null;
+  address?: string | null;
+  state_code?: string | null;
+  pan?: string | null;
+  bank_details?: string | null;
+  terms?: string | null;
+  series_prefix: string;
+}
+
+export async function getEligibleInvoiceWOs(customerId?: string): Promise<EligibleInvoiceWO[]> {
+  const { data } = await api.get("/api/v1/invoices/eligible-wos", { params: customerId ? { customer_id: customerId } : undefined });
+  return data;
+}
+export async function listSalesInvoices(statusFilter?: string): Promise<SalesInvoiceListItem[]> {
+  const { data } = await api.get("/api/v1/invoices", { params: statusFilter ? { status_filter: statusFilter } : undefined });
+  return data;
+}
+export async function getSalesInvoice(id: string): Promise<SalesInvoice> {
+  const { data } = await api.get(`/api/v1/invoices/${id}`);
+  return data;
+}
+export async function createInvoiceDraft(payload: InvoiceHeaderInput & { lines: InvoiceLineInput[] }): Promise<SalesInvoice> {
+  const { data } = await api.post("/api/v1/invoices/drafts", payload);
+  return data;
+}
+export async function updateInvoiceDraft(id: string, payload: InvoiceHeaderInput & { lines?: InvoiceLineInput[] }): Promise<SalesInvoice> {
+  const { data } = await api.put(`/api/v1/invoices/${id}`, payload);
+  return data;
+}
+export async function deleteInvoiceDraft(id: string): Promise<void> {
+  await api.delete(`/api/v1/invoices/${id}`);
+}
+export async function issueSalesInvoice(id: string): Promise<SalesInvoice> {
+  const { data } = await api.post(`/api/v1/invoices/${id}/issue`);
+  return data;
+}
+export async function cancelSalesInvoice(id: string, reason: string): Promise<SalesInvoice> {
+  const { data } = await api.post(`/api/v1/invoices/${id}/cancel`, { reason });
+  return data;
+}
+/** Opens the invoice PDF in a new tab (fetched as a blob because it needs the auth header). */
+export async function openInvoicePdf(id: string): Promise<void> {
+  const res = await api.get(`/api/v1/invoices/${id}/pdf`, { responseType: "blob" });
+  const url = window.URL.createObjectURL(res.data as Blob);
+  window.open(url, "_blank");
+}
+export async function getInvoiceCompany(): Promise<CompanyProfile | null> {
+  const { data } = await api.get("/api/v1/invoices/company");
+  return data;
+}
+export async function saveInvoiceCompany(payload: CompanyProfile): Promise<CompanyProfile> {
+  const { data } = await api.put("/api/v1/invoices/company", payload);
+  return data;
+}
+export async function setCustomerTax(codeOrId: string, payload: { gst?: string; state_code?: string }) {
+  const { data } = await api.put(`/api/v1/invoices/tax-details/customers/${encodeURIComponent(codeOrId)}`, payload);
+  return data;
+}
+export async function setPartTax(codeOrId: string, payload: { hsn_code?: string; gst_rate?: number }) {
+  const { data } = await api.put(`/api/v1/invoices/tax-details/parts/${encodeURIComponent(codeOrId)}`, payload);
+  return data;
+}
+export async function getIssuedInvoicesForWO(woNumber: string): Promise<{ id: string; invoice_number: string; invoice_date?: string; qty: number; rate: number; grand_total: number }[]> {
+  const { data } = await api.get("/api/v1/invoices/issued-for-wo", { params: { wo_number: woNumber } });
   return data;
 }
