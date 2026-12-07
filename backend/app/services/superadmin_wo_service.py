@@ -89,6 +89,7 @@ def state(db: Session, wo_number: str) -> Dict[str, Any]:
         "packing": None if pr is None else {"packed": pr.packed_qty, "pending": pr.pending_qty, "ready": pr.ready_for_dispatch_qty,
                                             "dispatched": pr.dispatched_qty, "status": pr.status},
         "dispatched_qty": sum(d.dispatched_qty or 0 for d in disp),
+        "dispatches": [{"invoice": d.invoice_number, "qty": d.dispatched_qty, "value": d.total_invoice_value, "paid": d.paid_amount or 0} for d in disp],
         "vendor_trips": [{"dc": t.dc_number, "status": t.status, "sent": t.dispatched_qty, "received": t.received_qty} for t in trips],
         "merged": merged,
         "targets": [r.stage for r in routes if r.stage.upper() != "DISPATCH"] + [BSR_READY],
@@ -105,6 +106,67 @@ def _check_allowed(db: Session, wo: WorkOrder, st: Dict[str, Any]) -> None:
     for t in st["vendor_trips"]:
         if t["status"] in OPEN_TRIP:
             raise _bad(f"Pieces are currently at a vendor (DC {t['dc']}). Receive or cancel that trip first.")
+
+
+# ---------------------------------------------------------------------------------------------------- reversing dispatches
+def _reverse_dispatches(db: Session, wo: WorkOrder, actor: User, notes: List[str]) -> None:
+    """Moving a dispatched work order back un-dispatches it: the dispatch records are removed and everything that was
+    derived from them follows (accounts invoice amount, tax-invoice line, PO closed-by-dispatch). Refused only where
+    money is involved (a payment is recorded), because a payment cannot simply vanish."""
+    from app.models.accounts import CustomerInvoice, InvoicePayment
+    from app.models.customer_return import CustomerReturn
+    from app.models.master_data import POMaster, POStatus
+    ds = db.query(Dispatch).filter(Dispatch.work_order_id == wo.id).with_for_update().all()
+    if not ds:
+        return
+    for d in ds:
+        pays = db.query(InvoicePayment).filter(InvoicePayment.invoice_number == d.invoice_number).all()
+        if (d.paid_amount or 0) > 0 or pays:
+            raise _bad(f"Invoice {d.invoice_number} already has a payment recorded. Reverse that payment first (Invoices & Payments), "
+                       f"then move the work order back.")
+    if db.query(CustomerReturn).filter(CustomerReturn.original_wo_id == wo.id).first() is not None:
+        raise _bad("A customer return exists for this work order. Settle the return first, then move the work order back.")
+    numbers = {d.invoice_number for d in ds}
+    for d in ds:
+        notes.append(f"Dispatch {d.invoice_number}: {d.dispatched_qty} pcs, value {d.total_invoice_value} reversed (removed)")
+        if getattr(d, "sales_invoice_id", None):
+            try:
+                from app.models.sales_invoice import SalesInvoiceLine
+                line = db.query(SalesInvoiceLine).filter(SalesInvoiceLine.invoice_id == d.sales_invoice_id,
+                                                         SalesInvoiceLine.work_order_id == wo.id).first()
+                if line is not None:
+                    line.dispatched = False
+                    notes.append(f"Tax invoice line for {wo.wo_number} is marked not dispatched again")
+            except ImportError:
+                pass
+        db.delete(d)
+    db.flush()
+    for number in numbers:
+        rest = db.query(Dispatch).filter(Dispatch.invoice_number == number).all()
+        ci = db.query(CustomerInvoice).filter(CustomerInvoice.invoice_number == number).first()
+        if ci is None:
+            continue
+        if not rest:
+            db.delete(ci)
+            notes.append(f"Accounts invoice {number} removed (no shipments left on it)")
+        else:
+            new_sum = round(sum(x.total_invoice_value or 0 for x in rest), 2)
+            ci.amount = new_sum
+            notes.append(f"Accounts invoice {number} amount set to {new_sum}")
+    # a PO that was closed automatically because everything was dispatched is open again
+    order = wo.order
+    po = order.po_line.po if (order is not None and order.po_line is not None and getattr(order.po_line, "po", None) is not None) else None
+    if po is None and order is not None and order.customer_id and order.customer_po:
+        po = db.query(POMaster).filter(POMaster.customer_id == order.customer_id, POMaster.po_number == order.customer_po.strip()).first()
+    if po is not None and po.status == POStatus.CLOSED:
+        last = (db.query(AuditLog).filter(AuditLog.action == "PO_AUTO_CLOSED", AuditLog.entity_id == po.po_number)
+                .order_by(AuditLog.created_at.desc()).first())
+        if last is not None:
+            try:
+                po.status = POStatus(last.old_value) if last.old_value else POStatus.OPEN
+            except ValueError:
+                po.status = POStatus.OPEN
+            notes.append(f"PO {po.po_number} reopened (it had closed automatically on full dispatch)")
 
 
 # ---------------------------------------------------------------------------------------------------- operations
@@ -170,10 +232,8 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
         notes.append("Rejection counts recorded at this and later stages (" + ", ".join(f"{s}: {rej[s]}" for s in later_rej) +
                      ") are cleared; their Quality tickets stay in MRB")
 
-    if pr is not None and (pr.dispatched_qty or 0) > 0:
-        raise _bad(f"{pr.dispatched_qty} pieces were already dispatched from this work order; use the Data Editor to adjust it.")
-    if dispatched:
-        raise _bad("Dispatch records exist for this work order; use the Data Editor to adjust it.")
+    if dispatched or (pr is not None and (pr.dispatched_qty or 0) > 0):
+        _reverse_dispatches(db, wo, actor, notes)
 
     before = {s: (wips[s].ent_qty, wips[s].ok_qty, wips[s].rejected_qty) for s in names}
     for i, s in enumerate(names):
@@ -286,6 +346,8 @@ def apply(db: Session, wo_number: str, action: str, reason: str, expected_versio
             for f in ("ent", "ok", "inproc", "onhand", "rejected"):
                 if b[f] != a[f]:
                     changes[f"{b['stage']}.{f}"] = {"from": b[f], "to": a[f]}
+        if before["dispatches"] != after["dispatches"]:
+            changes["dispatches"] = {"from": before["dispatches"], "to": after["dispatches"]}
         if (before["packing"] or {}) != (after["packing"] or {}):
             changes["packing"] = {"from": before["packing"], "to": after["packing"]}
         if not changes:

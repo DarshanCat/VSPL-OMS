@@ -114,11 +114,32 @@ def test_refusals(db):
         _do(db, "place", target="DISPATCH")
 
 
-def test_cannot_move_back_after_dispatch(db):
+def test_moving_back_after_dispatch_reverses_the_dispatch_and_updates_accounts(db):
+    from app.models.accounts import CustomerInvoice
     _do(db, "place", target="BSR_READY")
     wo = db.query(WorkOrder).first()
-    db.add(Dispatch(work_order_id=wo.id, invoice_number="I-1", dispatched_qty=10, unit_price=1.0, total_invoice_value=10.0))
+    db.add(Dispatch(work_order_id=wo.id, invoice_number="I-1", dispatched_qty=100, unit_price=1.0, total_invoice_value=100.0))
+    db.add(CustomerInvoice(invoice_number="I-1", amount=100))
+    pr = db.query(PackingRecord).first(); pr.dispatched_qty, pr.ready_for_dispatch_qty = 100, 0
+    wo.status = WOStatus.DISPATCHED
+    db.commit()
+    r = _do(db, "place", target="FI")
+    st = svc.state(db, "WO-1")
+    assert st["current_stage"] == "FI" and st["packing"] is None and st["dispatches"] == [] and st["status"] == "in_production"
+    assert db.query(Dispatch).count() == 0 and db.query(CustomerInvoice).count() == 0
+    assert any("reversed" in n for n in r["notes"])
+
+
+def test_moving_back_is_refused_only_when_a_payment_exists(db):
+    from app.models.accounts import InvoicePayment
+    from datetime import date
+    _do(db, "place", target="BSR_READY")
+    wo = db.query(WorkOrder).first()
+    db.add(Dispatch(work_order_id=wo.id, invoice_number="I-2", dispatched_qty=100, unit_price=1.0, total_invoice_value=100.0))
+    db.add(InvoicePayment(invoice_number="I-2", amount=50, received_date=date(2026, 12, 1)))
+    pr = db.query(PackingRecord).first(); pr.dispatched_qty, pr.ready_for_dispatch_qty = 100, 0
     db.commit()
     with pytest.raises(HTTPException) as e:
         _do(db, "place", target="F2")
-    assert e.value.status_code == 422 and svc.state(db, "WO-1")["packing"]["ready"] == 100
+    assert e.value.status_code == 422 and "payment" in e.value.detail
+    assert db.query(Dispatch).count() == 1 and svc.state(db, "WO-1")["packing"]["dispatched"] == 100
