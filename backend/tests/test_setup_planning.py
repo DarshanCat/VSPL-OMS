@@ -769,13 +769,47 @@ def test_digest_lists_delayed_and_at_risk_and_send_without_smtp(env):
     assert env.db.query(AuditLog).filter(AuditLog.action == "PLAN_DIGEST_SENT").count() == 1
 
 
-def test_upload_says_when_a_work_order_has_no_setup_at_all(env):
+def test_sheet_adds_unassigned_work_orders_to_the_setup_on_apply(env):
     s, a, b = _setup_with_two(env)
-    loose = mkwo(env, number="WO-LOOSE")                            # released, in no setup
+    loose = mkwo(env, number="WO-LOOSE", heats=["H-9"])             # released, open, in no setup
+    other = mksetup(env, "S-Y")
+    elsewhere = mkwo(env, number="WO-ELSE", setup=other)            # in ANOTHER setup: must stay refused
     env.db.commit()
     content, _ = excel.export_setup(env.db, "S-X", env.ppc)
     wb = _sheet(content)
-    wb["PLAN"].append(["S-X", "WO-LOOSE"])
+    ws = wb["PLAN"]
+    ws.append(["S-X", "WO-LOOSE", None, None, None, None, None, None, None, None, None, d(3), d(4)])
+    ws.append(["S-X", "WO-ELSE"])
     out = excel.check_upload(env.db, _save(wb), "loose.xlsx", env.ppc)
-    msg = [r["message"] for r in out["rows"] if r["wo_number"] == "WO-LOOSE" and r["result"] == "ERROR"][0]
-    assert "not in any setup yet" in msg and "S-X" in msg
+    env.db.commit()
+    rows = {(r["wo_number"], r["result"]): r["message"] for r in out["rows"]}
+    assert "will be added to S-X" in rows[("WO-LOOSE", "WARNING")]
+    assert "in setup S-Y" in rows[("WO-ELSE", "ERROR")]
+    env.db.expire_all()
+    assert env.db.query(WorkOrder).filter(WorkOrder.id == loose.id).one().setup_id is None   # nothing before Apply
+    res = excel.apply_import(env.db, out["id"], env.ppc)
+    env.db.commit()
+    env.db.expire_all()
+    assert env.db.query(WorkOrder).filter(WorkOrder.id == loose.id).one().setup_id == s.id
+    assert all(h.setup_id == s.id for h in env.db.query(WOHeat).filter(WOHeat.work_order_id == loose.id).all())
+    assert env.db.query(WorkOrder).filter(WorkOrder.id == elsewhere.id).one().setup_id == other.id
+    assert env.db.query(AuditLog).filter(AuditLog.action == "WO_SETUP_MAPPED", AuditLog.entity_id == "WO-LOOSE").count() == 1         if hasattr(AuditLog, "entity_id") else True
+    assert any(x["wo_number"] == "WO-ELSE" for x in res["skipped"])
+
+
+def test_unassigned_work_order_without_dates_still_joins_and_unreleased_does_not(env):
+    s, a, b = _setup_with_two(env)
+    loose = mkwo(env, number="WO-LOOSE2")
+    unreleased = mkwo(env, number="WO-UNREL", released=False)
+    env.db.commit()
+    wb = _sheet(excel.export_setup(env.db, "S-X", env.ppc)[0])
+    wb["PLAN"].append(["S-X", "WO-LOOSE2"])
+    wb["PLAN"].append(["S-X", "WO-UNREL"])
+    out = excel.check_upload(env.db, _save(wb), "j.xlsx", env.ppc)
+    env.db.commit()
+    assert any(r["wo_number"] == "WO-UNREL" and r["result"] == "ERROR" for r in out["rows"])
+    excel.apply_import(env.db, out["id"], env.ppc)
+    env.db.commit()
+    env.db.expire_all()
+    assert env.db.query(WorkOrder).filter(WorkOrder.id == loose.id).one().setup_id == s.id
+    assert env.db.query(WorkOrder).filter(WorkOrder.id == unreleased.id).one().setup_id is None

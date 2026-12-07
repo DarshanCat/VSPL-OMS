@@ -312,15 +312,15 @@ def check_upload(db: Session, content: bytes, file_name: str, user: Optional[Use
                 continue
             expected = wo_setup.setup_number
         else:
-            if wo.setup_id != setup.id:
+            if wo.setup_id is None:
+                # Released and open but in no setup: the sheet is how it joins this one (done on Apply, audited).
+                add(row_no, wo.wo_number, "SETUP", "WARNING",
+                    f"Not in any setup yet. It will be added to {setup.setup_number} when you apply.")
+            elif wo.setup_id != setup.id:
                 other = setup_of(wo)
-                if other is None:
-                    msg = (f"This work order is not in any setup yet. Add it to {setup.setup_number} first "
-                           f"(Setup page, Add work orders), then upload again.")
-                else:
-                    msg = (f"This work order is not in this setup: it is in setup {other.setup_number} now. "
-                           f"Moving a work order between setups is a separate action.")
-                add(row_no, wo.wo_number, None, "ERROR", msg)
+                add(row_no, wo.wo_number, None, "ERROR",
+                    f"This work order is not in this setup: it is in setup {other.setup_number if other else '?'} now. "
+                    f"Moving a work order between setups is a separate action.")
                 continue
             expected = setup.setup_number
         if row_setup is not None and str(row_setup).strip().upper() not in ("", expected.upper()):
@@ -466,11 +466,27 @@ def apply_import(db: Session, import_id: str, user: Optional[User], overwrite_st
             skipped += 1
             skipped_list.append({"wo_number": wo_no, "message": "Plan changed after the sheet was downloaded (not overwritten)."})
             continue
-        gate_rows = [r for r in rs if r.stage not in ("PLAN", "HEATS") and (r.new_start != r.old_start or r.new_end != r.old_end)]
+        gate_rows = [r for r in rs if r.stage not in ("PLAN", "HEATS", "SETUP") and (r.new_start != r.old_start or r.new_end != r.old_end)]
         heat_row = next((r for r in rs if r.stage == "HEATS"), None)
-        if not gate_rows and not heat_row:
+        join_row = next((r for r in rs if r.stage == "SETUP"), None)
+        if not gate_rows and not heat_row and not join_row:
             continue
         wo = db.query(WorkOrder).filter(func.upper(WorkOrder.wo_number) == wo_no.upper()).with_for_update().first()
+        joined = False
+        if join_row is not None and setup is not None and wo is not None and wo.setup_id is None and _released(wo) and _is_active(wo):
+            wo.setup_id = setup.id
+            for h in db.query(WOHeat).filter(WOHeat.work_order_id == wo.id).all():
+                h.setup_id = setup.id
+            _audit(db, user, "WO_SETUP_MAPPED", wo.wo_number, "no setup", setup.setup_number, reason)
+            joined = True
+        if not gate_rows and not heat_row:
+            if joined:
+                join_row.applied = True
+                applied += 1
+            else:
+                skipped += 1
+                skipped_list.append({"wo_number": wo_no, "message": "No longer unassigned, or closed."})
+            continue
         wo_setup = setup if setup is not None else (db.query(PlanningSetup).filter(PlanningSetup.id == wo.setup_id).first() if wo is not None and wo.setup_id else None)
         if wo is None or not _is_active(wo) or wo_setup is None or (setup is not None and wo.setup_id != setup.id):
             skipped += 1
