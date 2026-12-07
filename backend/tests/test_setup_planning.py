@@ -450,6 +450,7 @@ def test_checks_errors_for_every_bad_row_and_blank_means_no_change(env):
     assert "already finished" in msgs[("WO-D", "F1")]
     assert "not found" in msgs[("WO-NOPE", None)]
     assert "not in this setup" in msgs[("WO-F", None)]
+    assert "in setup" in msgs[("WO-F", None)]                       # names the setup it is really in
     assert any(r["wo_number"] == "WO-A" and "twice" in (r["message"] or "") for r in out["rows"])
     assert not any(r["wo_number"] == "WO-A" and r["stage"] == "F1" for r in out["rows"])     # blank cell ignored
 
@@ -766,3 +767,15 @@ def test_digest_lists_delayed_and_at_risk_and_send_without_smtp(env):
     env.db.commit()
     assert sent["email_sent"] is False and "ppc@vspl.test" in sent["recipients"]
     assert env.db.query(AuditLog).filter(AuditLog.action == "PLAN_DIGEST_SENT").count() == 1
+
+
+def test_upload_says_when_a_work_order_has_no_setup_at_all(env):
+    s, a, b = _setup_with_two(env)
+    loose = mkwo(env, number="WO-LOOSE")                            # released, in no setup
+    env.db.commit()
+    content, _ = excel.export_setup(env.db, "S-X", env.ppc)
+    wb = _sheet(content)
+    wb["PLAN"].append(["S-X", "WO-LOOSE"])
+    out = excel.check_upload(env.db, _save(wb), "loose.xlsx", env.ppc)
+    msg = [r["message"] for r in out["rows"] if r["wo_number"] == "WO-LOOSE" and r["result"] == "ERROR"][0]
+    assert "not in any setup yet" in msg and "S-X" in msg

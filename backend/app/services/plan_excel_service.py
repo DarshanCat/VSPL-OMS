@@ -313,7 +313,14 @@ def check_upload(db: Session, content: bytes, file_name: str, user: Optional[Use
             expected = wo_setup.setup_number
         else:
             if wo.setup_id != setup.id:
-                add(row_no, wo.wo_number, None, "ERROR", "This work order is not in this setup now (moving a work order between setups is a separate action).")
+                other = setup_of(wo)
+                if other is None:
+                    msg = (f"This work order is not in any setup yet. Add it to {setup.setup_number} first "
+                           f"(Setup page, Add work orders), then upload again.")
+                else:
+                    msg = (f"This work order is not in this setup: it is in setup {other.setup_number} now. "
+                           f"Moving a work order between setups is a separate action.")
+                add(row_no, wo.wo_number, None, "ERROR", msg)
                 continue
             expected = setup.setup_number
         if row_setup is not None and str(row_setup).strip().upper() not in ("", expected.upper()):
