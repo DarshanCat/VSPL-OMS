@@ -10,6 +10,7 @@ from app.models.rejection_disposition import RejectionDisposition
 from app.models.conversion_mapping import ConversionPartMapping
 from app.models.dispatch import Dispatch
 from app.models.audit import AuditLog
+from app.models.data_correction import DataCorrection as _DC  # noqa: F401  (registers the table)
 from app.models.planning import StageLeadTime
 from app.models.setup_planning import PlanningSetup, WOHeat, PlanImport, PlanImportRow, WOSetupSplit, PlanningCalendarDay, PlanningCapacity
 from app.models.activity import ActivityLog

@@ -17,6 +17,7 @@ import {
   FileText,
   Bot,
   ShieldAlert,
+  ShieldCheck,
   Sun,
   Moon,
   Menu,
@@ -94,6 +95,7 @@ interface NavItem {
   badge?: string;
   roles?: string[];
   exactRoles?: boolean; // true: the CEO-as-admin shortcut does not apply (Admin/listed roles only)
+  superAdminOnly?: boolean; // true: shown only to a super admin (is_super_admin on the user)
 }
 
 interface NavGroup {
@@ -382,6 +384,14 @@ const NAV_GROUPS: NavGroup[] = [
         badge: "Standup",
       },
       {
+        name: "Data Editor (Super Admin)",
+        href: "/admin/data-editor",
+        icon: <ShieldCheck className="h-4 w-4 text-indigo-500" />,
+        roles: ["admin"],
+        exactRoles: true,
+        superAdminOnly: true,
+      },
+      {
         name: "Daily Rejection Value",
         href: "/reports/rejections",
         icon: <AlertTriangle className="h-4 w-4 text-rose-500" />,
@@ -441,6 +451,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [darkMode, setDarkMode] = useState(false);
   const [userRole, setUserRole] = useState<string | null>(null);
   const [userRoles, setUserRoles] = useState<string[]>([]);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [planningEnabled, setPlanningEnabled] = useState(false);
   const [currentUser, setCurrentUser] = useState<{ full_name: string; email: string } | null>(null);
   const [notificationCount, setNotificationCount] = useState(3);
@@ -501,6 +512,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     getCurrentUser()
       .then((u) => {
         setCurrentUser({ full_name: u.full_name, email: u.email });
+        setIsSuperAdmin(!!u.is_super_admin);
         if (u.roles && Array.isArray(u.roles)) {
           setUserRoles(u.roles);
         }
@@ -530,6 +542,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (userRoles.includes("store") && !userRoles.some((r) => r !== "store") && !STORE_ALLOWED_HREFS.has(item.href)) return false;
         if (userRole === "data_analyst" && DATA_ANALYST_DISALLOWED_HREFS.has(item.href)) return false;
         // CEO has full Admin access, so any Admin item is a CEO item too.
+        if (item.superAdminOnly && !isSuperAdmin) return false;
         if (item.roles && !item.roles.some((r) => userRoles.includes(r) || (!item.exactRoles && r === "admin" && userRoles.includes("ceo")))) return false;
         // New stage roles / Accounts get a focused menu; existing roles are unchanged.
         if (workspace && !workspace.hrefs.includes(item.href) && !(workspace.groups || []).includes(grp.group)) return false;

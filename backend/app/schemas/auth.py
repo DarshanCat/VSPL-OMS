@@ -32,6 +32,7 @@ class UserOut(BaseModel):
     department: Optional[str] = None
     is_active: bool = True
     must_change_password: bool = False
+    is_super_admin: bool = False
 
     @field_validator("id", mode="before")
     @classmethod

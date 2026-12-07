@@ -1,7 +1,7 @@
 import enum
 import uuid
 from sqlalchemy import Column, String, Boolean, Enum, DateTime
-from sqlalchemy.sql import func
+from sqlalchemy.sql import func, false
 from app.core.database import Base, GUID
 
 class UserRole(str, enum.Enum):
@@ -61,6 +61,9 @@ class User(Base):
     department = Column(String, nullable=True)
     is_active = Column(Boolean, default=True)
     must_change_password = Column(Boolean, default=False, nullable=False)
+    # Super admin: may correct any record through the Data Editor (app/services/superadmin_edit_service.py).
+    # Granted only by an operator directly in the database; no API can set it.
+    is_super_admin = Column(Boolean, default=False, nullable=False, server_default=false())
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     def has_any_role(self, *allowed_roles: UserRole) -> bool:

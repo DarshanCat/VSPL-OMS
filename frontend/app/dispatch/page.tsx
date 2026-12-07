@@ -24,11 +24,13 @@ import {
 import { AppShell } from "@/app/components/layout/AppShell";
 import { Badge, getRAGVariant } from "@/app/components/ui/Badge";
 import { Modal } from "@/app/components/ui/Modal";
+import { RecordEditor } from "@/app/components/superadmin/RecordEditor";
 import {
   getDispatchQueue,
   executeDispatch,
   getIssuedInvoicesForWO,
   getDispatchHistory,
+  getCurrentUser,
   updateInvoicePayment,
   lookupProductPricing,
   createCustomerReturn,
@@ -92,6 +94,10 @@ export default function DispatchPage() {
   const [submittingReturn, setSubmittingReturn] = useState(false);
   const [returnModalError, setReturnModalError] = useState("");
   const [returnSuccessMsg, setReturnSuccessMsg] = useState("");
+
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [editDispatchId, setEditDispatchId] = useState<string | null>(null);
+  useEffect(() => { getCurrentUser().then((u) => setIsSuperAdmin(!!u.is_super_admin)).catch(() => {}); }, []);
 
   const loadData = async () => {
     setLoading(true);
@@ -727,6 +733,16 @@ export default function DispatchPage() {
                             </td>
                             <td className="py-3 px-3 text-center">
                               <div className="flex items-center justify-center gap-1.5">
+                                {isSuperAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditDispatchId(h.id)}
+                                    className="rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/40 px-2.5 py-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition-colors"
+                                    title="Super admin: edit this dispatch / invoice"
+                                  >
+                                    Edit
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => openPaymentModal(h)}
@@ -1375,6 +1391,16 @@ export default function DispatchPage() {
             </div>
           </form>
         </Modal>
+        {editDispatchId && (
+          <RecordEditor
+            entity="dispatches"
+            id={editDispatchId}
+            title="Dispatch / invoice"
+            focusFields={["invoice_number", "dispatch_date", "dispatched_qty", "unit_price", "total_invoice_value", "payment_status", "paid_amount", "payment_date", "payment_reference", "customer_po", "transporter", "vehicle_number", "remarks"]}
+            onClose={() => setEditDispatchId(null)}
+            onSaved={loadData}
+          />
+        )}
       </div>
     </AppShell>
   );

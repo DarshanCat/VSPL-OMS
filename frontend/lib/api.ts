@@ -93,6 +93,7 @@ export async function getCurrentUser(): Promise<{
   department?: string | null;
   is_active: boolean;
   must_change_password: boolean;
+  is_super_admin?: boolean;
 }> {
   const { data } = await api.get("/api/v1/auth/me");
   return data;
@@ -3182,5 +3183,48 @@ export async function setPartTax(codeOrId: string, payload: { hsn_code?: string;
 }
 export async function getIssuedInvoicesForWO(woNumber: string): Promise<{ id: string; invoice_number: string; invoice_date?: string; qty: number; rate: number; grand_total: number }[]> {
   const { data } = await api.get("/api/v1/invoices/issued-for-wo", { params: { wo_number: woNumber } });
+  return data;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Super admin Data Editor (server enforces super-admin on every call)
+export interface SAColumn {
+  name: string; kind: string; nullable: boolean; editable: boolean; primary_key: boolean;
+  max_length?: number | null; enum?: string[] | null; references?: string | null;
+}
+export interface SASchema { entity: string; primary_key: string; columns: SAColumn[] }
+export interface SARecord { entity: string; id: string; values: Record<string, any>; version: string }
+export interface SAResult {
+  applied: boolean; entity: string; id: string;
+  changes: Record<string, { from: any; to: any }>; cascades: string[];
+  values?: Record<string, any>; version?: string;
+}
+export interface SACorrection {
+  id: string; entity: string; record_id: string; actor_name: string; reason: string;
+  changes: Record<string, { from: any; to: any }>; cascades: string[]; created_at?: string | null;
+}
+export async function saEntities(): Promise<{ entity: string; columns: number }[]> {
+  const { data } = await api.get("/api/v1/superadmin/entities");
+  return data;
+}
+export async function saSchema(entity: string): Promise<SASchema> {
+  const { data } = await api.get(`/api/v1/superadmin/${encodeURIComponent(entity)}/schema`);
+  return data;
+}
+export async function saList(entity: string, q: string, offset = 0): Promise<{ total: number; rows: { id: string; values: Record<string, any> }[] }> {
+  const { data } = await api.get(`/api/v1/superadmin/${encodeURIComponent(entity)}`, { params: { q: q || undefined, offset, limit: 50 } });
+  return data;
+}
+export async function saGet(entity: string, id: string): Promise<SARecord> {
+  const { data } = await api.get(`/api/v1/superadmin/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`);
+  return data;
+}
+export async function saEdit(entity: string, id: string, body: { changes: Record<string, any>; reason: string; expected_version: string; dry_run?: boolean }): Promise<SAResult> {
+  const { data } = await api.patch(`/api/v1/superadmin/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`, body);
+  return data;
+}
+export async function saHistory(entity?: string, recordId?: string): Promise<SACorrection[]> {
+  const { data } = await api.get("/api/v1/superadmin/history", { params: { entity, record_id: recordId } });
   return data;
 }

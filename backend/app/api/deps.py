@@ -34,3 +34,12 @@ def require_roles(*roles: UserRole):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
         return user
     return wrapper
+
+
+def require_super_admin(user: User = Depends(get_current_user)) -> User:
+    """Super admin only: an ADMIN account that an operator flagged is_super_admin in the database.
+    CEO and plain admins do NOT pass: this is deliberately narrower than require_roles(ADMIN)."""
+    admin_role = UserRole.ADMIN in (user.role, getattr(user, "secondary_role", None))   # exact: CEO inheritance does not count
+    if not getattr(user, "is_super_admin", False) or not admin_role:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin access required")
+    return user
