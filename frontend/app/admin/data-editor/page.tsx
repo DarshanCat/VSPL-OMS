@@ -2,17 +2,21 @@
 import React, { useEffect, useState } from "react";
 import { AppShell } from "@/app/components/layout/AppShell";
 import { RecordEditor } from "@/app/components/superadmin/RecordEditor";
-import { getCurrentUser, saEntities, saHistory, saList, SACorrection } from "@/lib/api";
+import { WoControl } from "@/app/components/superadmin/WoControl";
+import { getCurrentUser, saEntities, saHistory, saList, saSearch, SACorrection } from "@/lib/api";
 import { ShieldCheck, Search, History } from "lucide-react";
 
 export default function DataEditorPage() {
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [entities, setEntities] = useState<{ entity: string; columns: number }[]>([]);
-  const [entity, setEntity] = useState("dispatches");
+  const [entity, setEntity] = useState("*");   // "*" = everything
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<{ id: string; values: Record<string, any> }[]>([]);
   const [total, setTotal] = useState(0);
   const [editId, setEditId] = useState<string | null>(null);
+  const [editEntity, setEditEntity] = useState("");
+  const [groups, setGroups] = useState<{ entity: string; more: boolean; rows: { id: string; values: Record<string, any> }[] }[]>([]);
+  const [searched, setSearched] = useState("");
   const [log, setLog] = useState<SACorrection[]>([]);
   const [tab, setTab] = useState<"records" | "log">("records");
   const [err, setErr] = useState("");
@@ -25,10 +29,18 @@ export default function DataEditorPage() {
   const load = async () => {
     setErr("");
     try {
+      if (entity === "*") {
+        setRows([]); setTotal(0);
+        if (q.trim().length < 2) { setGroups([]); setSearched(""); return; }
+        setGroups(await saSearch(q.trim())); setSearched(q.trim());
+        return;
+      }
+      setGroups([]);
       const r = await saList(entity, q);
       setRows(r.rows); setTotal(r.total);
-    } catch (e: any) { setErr(e?.response?.data?.detail || "Could not load"); setRows([]); }
+    } catch (e: any) { setErr(e?.response?.data?.detail || "Could not load"); setRows([]); setGroups([]); }
   };
+  const woMatch = entity === "*" ? searched.match(/^\s*(?:wo-)?(\d{3,})\s*$/i) : null;
   useEffect(() => { if (allowed && tab === "records") load(); /* eslint-disable-next-line */ }, [allowed, entity, tab]);
   useEffect(() => { if (allowed && tab === "log") saHistory().then(setLog).catch(() => {}); }, [allowed, tab]);
 
@@ -60,16 +72,42 @@ export default function DataEditorPage() {
           <>
             <div className="flex flex-wrap gap-2 items-center">
               <select value={entity} onChange={(e) => setEntity(e.target.value)} className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 text-xs font-mono">
+                <option value="*">Everything (all tables)</option>
                 {entities.map((e) => <option key={e.entity} value={e.entity}>{e.entity}</option>)}
               </select>
               <div className="flex items-center gap-2 rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-2">
                 <Search className="h-3.5 w-3.5 text-zinc-400" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Search text, numbers, ids..." className="bg-transparent text-xs outline-none w-64" />
+                <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Search everything: WO number, invoice, PO, part, customer, id..." className="bg-transparent text-xs outline-none w-64" />
               </div>
               <button onClick={load} className="rounded-lg bg-indigo-600 text-white px-3 py-2 text-xs font-bold">Search</button>
-              <span className="text-[11px] text-zinc-500">{total} record(s)</span>
+              {entity !== "*" && <span className="text-[11px] text-zinc-500">{total} record(s)</span>}
             </div>
             {err && <div className="text-xs text-rose-600">{err}</div>}
+            {entity === "*" && !searched && <div className="text-xs text-zinc-500">Type anything above (a work order number, invoice number, PO, part, customer...) and press Search. Every table is searched.</div>}
+            {woMatch && <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/50 bg-white dark:bg-zinc-900 p-4"><WoControl woNumber={`WO-${woMatch[1]}`} /></div>}
+            {entity === "*" && searched && groups.length === 0 && !err && <div className="text-xs text-zinc-500">Nothing found for "{searched}".</div>}
+            {groups.map((g) => {
+              const cols = Object.keys(g.rows[0].values).filter((k) => k !== "id").slice(0, 6);
+              return (
+                <div key={g.entity} className="rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-x-auto bg-white dark:bg-zinc-900">
+                  <div className="px-3 py-2 text-xs font-bold text-zinc-800 dark:text-zinc-100 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+                    <span className="font-mono">{g.entity}</span>
+                    <button className="text-[11px] text-indigo-600 dark:text-indigo-300 font-bold" onClick={() => { setEntity(g.entity); }}>{g.more ? "Show all in this table" : "Open table"}</button>
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead className="text-[10px] uppercase text-zinc-500 dark:text-zinc-400"><tr>{cols.map((c) => <th key={c} className="text-left px-3 py-1.5">{c}</th>)}<th /></tr></thead>
+                    <tbody className="text-zinc-800 dark:text-zinc-100">
+                      {g.rows.map((r) => (
+                        <tr key={r.id} className="border-t border-zinc-100 dark:border-zinc-800">
+                          {cols.map((c) => <td key={c} className="px-3 py-1.5 font-mono truncate max-w-[170px]" title={String(r.values[c] ?? "")}>{String(r.values[c] ?? "")}</td>)}
+                          <td className="px-3 py-1.5 text-right"><button onClick={() => { setEditEntity(g.entity); setEditId(r.id); }} className="rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/40 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300">Edit</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })}
             <div className="overflow-x-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
               <table className="w-full text-xs">
                 <thead className="bg-zinc-50 dark:bg-zinc-900 text-zinc-500 uppercase text-[10px]"><tr>
@@ -79,7 +117,7 @@ export default function DataEditorPage() {
                   {rows.map((r) => (
                     <tr key={r.id} className="border-t border-zinc-100 dark:border-zinc-800">
                       {cols.map((c) => <td key={c} className="px-3 py-2 font-mono truncate max-w-[180px]" title={String(r.values[c] ?? "")}>{String(r.values[c] ?? "")}</td>)}
-                      <td className="px-3 py-2 text-right"><button onClick={() => setEditId(r.id)} className="rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/40 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300">Edit</button></td>
+                      <td className="px-3 py-2 text-right"><button onClick={() => { setEditEntity(entity); setEditId(r.id); }} className="rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/40 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300">Edit</button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -99,7 +137,7 @@ export default function DataEditorPage() {
             ))}
           </div>
         )}
-        {editId && <RecordEditor entity={entity} id={editId} onClose={() => setEditId(null)} onSaved={load} />}
+        {editId && <RecordEditor entity={editEntity || entity} id={editId} onClose={() => setEditId(null)} onSaved={load} />}
       </div>
     </AppShell>
   );

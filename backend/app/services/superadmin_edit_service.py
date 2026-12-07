@@ -558,6 +558,38 @@ def list_records(db: Session, entity: str, q: Optional[str], limit: int = 50, of
     return {"entity": entity, "total": total, "rows": [{"id": _ser(getattr(r, pk)), "values": _row_dict(r)} for r in rows]}
 
 
+def search_all(db: Session, q: str, per_table: int = 5) -> List[Dict[str, Any]]:
+    """Search every editable table for the text (names, numbers, ids) and return the best few rows from each table that has a match."""
+    from sqlalchemy import or_, cast
+    q = (q or "").strip()
+    if len(q) < 2:
+        raise _bad("Type at least 2 characters to search.")
+    like = f"%{q}%"
+    is_uuid = False
+    try:
+        uuid.UUID(q)
+        is_uuid = True
+    except ValueError:
+        pass
+    out = []
+    for entity, cls in sorted(_models().items()):
+        table = cls.__table__
+        cols = [c for c in table.columns if (entity, c.name) not in BLOCKED_COLUMNS and (_kind(c) == "str" or (is_uuid and _kind(c) == "uuid"))]
+        if not cols:
+            continue
+        try:
+            rows = db.query(cls).filter(or_(*[cast(c, String).ilike(like) for c in cols])).limit(per_table + 1).all()
+        except Exception:
+            db.rollback()
+            continue
+        if not rows:
+            continue
+        pk = next(iter(table.primary_key.columns)).name
+        out.append({"entity": entity, "more": len(rows) > per_table,
+                    "rows": [{"id": _ser(getattr(r, pk)), "values": _row_dict(r)} for r in rows[:per_table]]})
+    return out
+
+
 def history(db: Session, entity: Optional[str], record_id: Optional[str], limit: int = 100) -> List[Dict[str, Any]]:
     q = db.query(DataCorrection)
     if entity:

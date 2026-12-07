@@ -856,6 +856,18 @@ class OperationsService:
             blockers.append("BSR stock")
         if db.query(WorkOrder).filter(WorkOrder.source_wo_id == wo.id).first() is not None:
             blockers.append("replacement work orders")
+        from app.models.dc_intent import VendorDispatchIntent
+        from app.models.mms_conversion import MmsConversionReservation
+        if db.query(VendorDispatchIntent).filter(VendorDispatchIntent.work_order_id == wo.id).first() is not None:
+            blockers.append("DC dispatch requests")
+        if db.query(MmsConversionReservation).filter(MmsConversionReservation.work_order_id == wo.id).first() is not None:
+            blockers.append("MMS material reservations")
+        try:
+            from app.models.sales_invoice import SalesInvoiceLine
+            if db.query(SalesInvoiceLine).filter(SalesInvoiceLine.work_order_id == wo.id).first() is not None:
+                blockers.append("tax invoice lines")
+        except ImportError:
+            pass
 
         if blockers:
             raise HTTPException(
@@ -875,6 +887,10 @@ class OperationsService:
             oar_num = order.oar_number if order else None
 
         db.query(WorkOrderOARAllocation).filter(WorkOrderOARAllocation.work_order_id == wo.id).delete(synchronize_session=False)
+        # Setup-planning rows (heat mapping and setup split) belong to the work order itself: they go with it.
+        from app.models.setup_planning import WOHeat, WOSetupSplit
+        db.query(WOHeat).filter(WOHeat.work_order_id == wo.id).delete(synchronize_session=False)
+        db.query(WOSetupSplit).filter(WOSetupSplit.work_order_id == wo.id).delete(synchronize_session=False)
         db.query(WORoute).filter(WORoute.work_order_id == wo.id).delete(synchronize_session=False)
         db.query(StageWIP).filter(StageWIP.work_order_id == wo.id).delete(synchronize_session=False)
         db.delete(wo)

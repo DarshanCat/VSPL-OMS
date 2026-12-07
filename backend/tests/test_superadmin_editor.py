@@ -155,3 +155,11 @@ def test_moving_one_shipment_keeps_the_other_on_the_old_invoice(db):
     inv = {c.invoice_number: float(c.amount) for c in db.query(CustomerInvoice).all()}
     assert inv == {"INV-1": 100.0, "INV-2": 400.0}
     assert db.query(InvoicePayment).first().invoice_number == "INV-1"   # payment stays with the old invoice
+
+
+def test_search_everything_finds_records_across_tables(db):
+    res = svc.search_all(db, "INV-1")
+    tables = {r["entity"] for r in res}
+    assert {"dispatches", "customer_invoices", "invoice_payments"} <= tables
+    with pytest.raises(HTTPException):
+        svc.search_all(db, "x")

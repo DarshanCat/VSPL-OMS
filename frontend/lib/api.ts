@@ -3279,3 +3279,8 @@ export async function saWoApply(woNumber: string, body: { action: "set_quantity"
   const { data } = await api.post(`/api/v1/superadmin-wo/${encodeURIComponent(woNumber)}`, body);
   return data;
 }
+
+export async function saSearch(q: string): Promise<{ entity: string; more: boolean; rows: { id: string; values: Record<string, any> }[] }[]> {
+  const { data } = await api.get("/api/v1/superadmin/search", { params: { q } });
+  return data;
+}

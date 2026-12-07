@@ -1,15 +1,13 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { AppShell } from "@/app/components/layout/AppShell";
-import { getCurrentUser, saWoApply, saWoState, SAWoResult, SAWoState } from "@/lib/api";
-import { ShieldCheck, Search, AlertTriangle, CheckCircle2, ArrowRightLeft } from "lucide-react";
+import { saWoApply, saWoState, SAWoResult, SAWoState } from "@/lib/api";
+import { AlertTriangle, CheckCircle2, ArrowRightLeft } from "lucide-react";
 
 const errText = (e: any) => (typeof e?.response?.data?.detail === "string" ? e.response.data.detail : e?.message || "Request failed");
 const label = (t: string) => (t === "BSR_READY" ? "BSR (ready for dispatch)" : t);
 
-export default function WorkOrderControlPage() {
-  const [allowed, setAllowed] = useState<boolean | null>(null);
-  const [q, setQ] = useState("");
+// Super admin: change a work order's quantity, or move the whole work order to any stage / into BSR. Shown inside the Data Editor.
+export function WoControl({ woNumber }: { woNumber: string }) {
   const [st, setSt] = useState<SAWoState | null>(null);
   const [mode, setMode] = useState<"place" | "set_quantity">("place");
   const [target, setTarget] = useState("");
@@ -20,16 +18,14 @@ export default function WorkOrderControlPage() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { getCurrentUser().then((u) => setAllowed(!!u.is_super_admin)).catch(() => setAllowed(false)); }, []);
-
-  const load = async (wo = q) => {
-    setErr(""); setPreview(null); setDone(null);
-    if (!wo.trim()) return;
+  const load = async () => {
+    setErr(""); setPreview(null); setDone(null); setSt(null);
     try {
-      const s = await saWoState(wo.trim().toUpperCase().startsWith("WO-") ? wo.trim().toUpperCase() : `WO-${wo.trim()}`);
+      const s = await saWoState(woNumber);
       setSt(s); setTarget(s.targets[0]); setQty(String(s.quantity)); setReason("");
-    } catch (e) { setSt(null); setErr(errText(e)); }
+    } catch (e) { setErr(errText(e)); }
   };
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [woNumber]);
 
   const run = async (dry: boolean) => {
     if (!st) return;
@@ -43,34 +39,13 @@ export default function WorkOrderControlPage() {
     } catch (e) { setErr(errText(e)); setPreview(null); } finally { setBusy(false); }
   };
 
-  if (allowed === null) return <AppShell><div className="p-6 text-xs text-zinc-500">Loading...</div></AppShell>;
-  if (!allowed) return <AppShell><div className="p-6 text-sm text-rose-600">Work Order Control is for the Super Admin only.</div></AppShell>;
-
   const card = "rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900";
   const input = "rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 px-3 py-2 text-xs";
 
   return (
-    <AppShell>
-      <div className="max-w-5xl mx-auto p-4 md:p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5 text-indigo-500" />
-          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">Work Order Control (Super Admin)</h1>
-        </div>
-        <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-3xl">
-          Fix a mistake on a work order: change its quantity, or move the whole work order forward or backward to any stage (or straight into BSR).
-          Stage balances, packing and status are recalculated and checked together; if they would not add up, nothing is saved. Preview first.
-        </p>
-
-        <div className="flex gap-2">
-          <div className={`flex items-center gap-2 ${input}`}>
-            <Search className="h-3.5 w-3.5 text-zinc-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Work order number, e.g. 18134" className="bg-transparent outline-none w-56" />
-          </div>
-          <button onClick={() => load()} className="rounded-lg bg-indigo-600 text-white px-4 py-2 text-xs font-bold">Open</button>
-        </div>
-
-        {err && <div className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/30 p-3 text-xs text-rose-700 dark:text-rose-300 flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0" />{err}</div>}
-
+    <div className="space-y-3">
+      <div className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Work order controls: change quantity or move it to any stage</div>
+      {err && <div className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/30 p-3 text-xs text-rose-700 dark:text-rose-300 flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0" />{err}</div>}
         {st && (
           <>
             <div className={`${card} p-4 space-y-3`}>
@@ -146,7 +121,6 @@ export default function WorkOrderControlPage() {
             </div>
           </>
         )}
-      </div>
-    </AppShell>
+    </div>
   );
 }

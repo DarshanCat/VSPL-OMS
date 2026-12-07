@@ -31,6 +31,12 @@ def history(entity: Optional[str] = None, record_id: Optional[str] = None, limit
     return svc.history(db, entity, record_id, limit)
 
 
+@router.get("/search")
+def search(q: str, db: Session = Depends(get_db), _u: User = Depends(require_super_admin)):
+    """Search everything: the text is looked for in every editable table."""
+    return svc.search_all(db, q)
+
+
 @router.get("/{entity}/schema")
 def schema(entity: str, _u: User = Depends(require_super_admin)):
     return svc.describe_entity(entity)
