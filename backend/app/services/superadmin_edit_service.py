@@ -264,7 +264,7 @@ def _invariants(db: Session, wo_id) -> Dict[str, bool]:
         want = "UNPAID" if paid <= 0 else ("PAID" if paid >= tot else "PARTIALLY_PAID")
         out[f"{tag}: payment status matches amount paid"] = (d.payment_status in (want, "OVERDUE")) or (d.payment_status or "") == want
         out[f"{tag}: quantity positive"] = (d.dispatched_qty or 0) > 0
-        if d.sales_invoice_id:
+        if getattr(d, "sales_invoice_id", None):
             from app.models.sales_invoice import SalesInvoice
             inv = db.get(SalesInvoice, d.sales_invoice_id)
             out[f"{tag}: same number as its tax invoice"] = inv is not None and inv.invoice_number == d.invoice_number
@@ -290,13 +290,18 @@ def _rename_invoice(ctx: Ctx, old: str, new: str, skip_obj=None) -> None:
     from app.models.accounts import CustomerInvoice, InvoicePayment
     from app.models.customer_return import CustomerReturn
     from app.models.dispatch import Dispatch
-    from app.models.sales_invoice import SalesInvoice
+    try:
+        from app.models.sales_invoice import SalesInvoice
+    except ImportError:            # build without the tax-invoice generator
+        SalesInvoice = None
     db = ctx.db
-    for model, label in ((SalesInvoice, "tax invoice"), (CustomerInvoice, "accounts invoice")):
+    unique_models = [(m, l) for m, l in ((SalesInvoice, "tax invoice"), (CustomerInvoice, "accounts invoice")) if m is not None]
+    renamed_models = [(m, l) for m, l in ((Dispatch, "dispatch"), (CustomerInvoice, "accounts invoice"), (InvoicePayment, "payment"),
+                                          (CustomerReturn, "customer return"), (SalesInvoice, "tax invoice")) if m is not None]
+    for model, label in unique_models:
         if db.query(model).filter(model.invoice_number == new).first() is not None and not (skip_obj is not None and isinstance(skip_obj, model)):
             raise _bad(f"Invoice number {new} already exists ({label}).", status.HTTP_409_CONFLICT)
-    for model, label in ((Dispatch, "dispatch"), (CustomerInvoice, "accounts invoice"), (InvoicePayment, "payment"),
-                         (CustomerReturn, "customer return"), (SalesInvoice, "tax invoice")):
+    for model, label in renamed_models:
         if skip_obj is not None and isinstance(skip_obj, model):
             for r in db.query(model).filter(model.invoice_number == old, model.id != skip_obj.id).all():
                 r.invoice_number = new
@@ -343,9 +348,9 @@ def _packing_status(pr, wo) -> None:
 def _after_dispatch(ctx: Ctx, obj, before: Dict[str, Any], changed: List[str]) -> None:
     from app.models.packing import PackingRecord
     from app.models.production_movement import StageWIP
-    from app.models.sales_invoice import SalesInvoice, SalesInvoiceLine
     from app.models.work_order import WORoute, WorkOrder
     db = ctx.db
+    linked_invoice_id = getattr(obj, "sales_invoice_id", None)
     prev_value = before.get("total_invoice_value") or 0
     old_number = before.get("invoice_number")
     ctx.touched_wos.add(obj.work_order_id)
@@ -394,10 +399,11 @@ def _after_dispatch(ctx: Ctx, obj, before: Dict[str, Any], changed: List[str]) -
             changed.append("payment_status")
 
     # tax invoice line + totals follow qty / price
-    if obj.sales_invoice_id and ({"dispatched_qty", "unit_price"} & set(changed)):
-        line = db.query(SalesInvoiceLine).filter(SalesInvoiceLine.invoice_id == obj.sales_invoice_id,
+    if linked_invoice_id and ({"dispatched_qty", "unit_price"} & set(changed)):
+        from app.models.sales_invoice import SalesInvoice, SalesInvoiceLine
+        line = db.query(SalesInvoiceLine).filter(SalesInvoiceLine.invoice_id == linked_invoice_id,
                                                  SalesInvoiceLine.work_order_id == obj.work_order_id).first()
-        inv = db.get(SalesInvoice, obj.sales_invoice_id)
+        inv = db.get(SalesInvoice, linked_invoice_id)
         if line is not None and inv is not None:
             line.qty = obj.dispatched_qty
             line.rate = Decimal(str(obj.unit_price or 0))
@@ -412,7 +418,7 @@ def _after_dispatch(ctx: Ctx, obj, before: Dict[str, Any], changed: List[str]) -
         obj.invoice_number = new
         from app.models.dispatch import Dispatch
         siblings = db.query(Dispatch).filter(Dispatch.invoice_number == old_number, Dispatch.id != obj.id).count()
-        if obj.sales_invoice_id or siblings == 0:
+        if linked_invoice_id or siblings == 0:
             # the whole invoice is renamed everywhere (this row already carries the new number)
             _rename_invoice(ctx, old_number, new, skip_obj=obj)
         else:
@@ -678,12 +684,12 @@ def apply_change(db: Session, entity: str, record_id: str, changes: Dict[str, An
 def _related_wos(db: Session, entity: str, obj) -> set:
     """Work orders whose data this edit can change, directly or through a follow-on change."""
     from app.models.dispatch import Dispatch
-    from app.models.sales_invoice import SalesInvoiceLine
     out = set()
     w = _wo_of(obj)
     if w is not None:
         out.add(w)
     if entity in ("sales_invoices", "sales_invoice_lines"):
+        from app.models.sales_invoice import SalesInvoiceLine
         inv_id = obj.id if entity == "sales_invoices" else obj.invoice_id
         out |= {l.work_order_id for l in db.query(SalesInvoiceLine).filter(SalesInvoiceLine.invoice_id == inv_id).all()}
         out |= {d.work_order_id for d in db.query(Dispatch).filter(Dispatch.sales_invoice_id == inv_id).all()}
