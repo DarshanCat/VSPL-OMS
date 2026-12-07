@@ -813,3 +813,26 @@ def test_unassigned_work_order_without_dates_still_joins_and_unreleased_does_not
     env.db.expire_all()
     assert env.db.query(WorkOrder).filter(WorkOrder.id == loose.id).one().setup_id == s.id
     assert env.db.query(WorkOrder).filter(WorkOrder.id == unreleased.id).one().setup_id is None
+
+
+def test_dates_can_still_be_uploaded_after_production_has_started(env):
+    """A gate that is running (pieces entered, not finished) keeps accepting new dates from the sheet;
+    only a gate that is already finished is locked."""
+    s = mksetup(env, "S-RUN")
+    run = mkwo(env, "WO-RUN", setup=s, planned=full_plan(1), commitment=d(60),
+               wip={"F1": (10, 4, 0, 6, 0)})                          # F1 started: 4 done, 6 in process
+    env.db.commit()
+    wb = _sheet(excel.export_setup(env.db, "S-RUN", env.ppc)[0])
+    ws = wb["PLAN"]
+    r = _row(ws, "WO-RUN")
+    ws.cell(r, _col(ws, "F1 End")).value = d(20)                       # the running gate
+    ws.cell(r, _col(ws, "F2 Start")).value = d(21)                     # a later gate
+    ws.cell(r, _col(ws, "F2 End")).value = d(25)
+    out = excel.check_upload(env.db, _save(wb), "run.xlsx", env.ppc)
+    env.db.commit()
+    assert out["counts"]["error"] == 0
+    excel.apply_import(env.db, out["id"], env.ppc)
+    env.db.commit()
+    env.db.expire_all()
+    f1 = env.db.query(WORoute).filter(WORoute.work_order_id == run.id, WORoute.stage == "F1").one()
+    assert f1.planned_end == d(20)
