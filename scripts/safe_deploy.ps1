@@ -22,6 +22,8 @@ param(
     # Also rebuild the frontend from <SourceRoot>/frontend and put it on top of the production image
     # (the frontend source must be production's source plus the new changes).
     [switch]$Frontend,
+    # Python packages to pip-install on top of the production image (e.g. one the image is missing).
+    [string[]]$Pip = @(),
     [switch]$Yes
 )
 $ErrorActionPreference = "Stop"
@@ -29,7 +31,7 @@ $PROJECT = "vspl-oms-510015"; $REGION = "asia-south1"; $SERVICE = "vspl-oms"; $S
 $AR = "$REGION-docker.pkg.dev/$PROJECT/vspl-oms/vspl-oms"
 $root = Split-Path -Parent $PSScriptRoot
 $src = if ($SourceRoot) { $SourceRoot } else { $root }
-if (-not $Files -and -not $Frontend) { Write-Host "Give -Files and/or -Frontend." -ForegroundColor Red; exit 1 }
+if (-not $Files -and -not $Frontend -and $Pip.Count -eq 0) { Write-Host "Give -Files and/or -Frontend." -ForegroundColor Red; exit 1 }
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $work = Join-Path $env:TEMP "safe_deploy_$stamp"; New-Item -ItemType Directory -Force $work | Out-Null
 $hist = Join-Path $root "deploy-history"; New-Item -ItemType Directory -Force $hist | Out-Null
@@ -90,6 +92,7 @@ if (-not $Yes) {
 # 4. overlay image
 Write-Host "[4/6] Building overlay image on top of production..." -ForegroundColor Yellow
 $ctx = Join-Path $work "ctx"; New-Item -ItemType Directory -Force $ctx | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $ctx "overlay") | Out-Null
 foreach ($f in $Files) {
     $dst = Join-Path $ctx "overlay/backend/$f"; New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
     Copy-Item (Join-Path $src "backend/$f") $dst
@@ -113,10 +116,12 @@ COPY --from=frontend-builder /app/frontend/.next/static /app/frontend/.next/stat
 COPY --from=frontend-builder /app/frontend/public /app/frontend/public
 "@
     if ($Files.Count -eq 0) { New-Item -ItemType Directory -Force (Join-Path $ctx "overlay") | Out-Null }
+    if ($Pip.Count -gt 0) { $df += "`nRUN pip install --no-cache-dir " + ($Pip -join " ") + "`n" }
     $df += "`nCOPY overlay/ /app/`n"
     [System.IO.File]::WriteAllText((Join-Path $ctx "Dockerfile"), $df.Replace("`r`n", "`n"))
 } else {
-    "FROM $prodImage`nCOPY overlay/ /app/" | Set-Content (Join-Path $ctx "Dockerfile")
+    $pipLine = if ($Pip.Count -gt 0) { "`nRUN pip install --no-cache-dir " + ($Pip -join " ") } else { "" }
+    "FROM $prodImage$pipLine`nCOPY overlay/ /app/" | Set-Content (Join-Path $ctx "Dockerfile")
 }
 $newImage = "${AR}:safe-$stamp"
 gcloud builds submit $ctx --tag $newImage --project=$PROJECT | Out-Null
