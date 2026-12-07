@@ -119,8 +119,32 @@ def test_excel_export_is_styled_workbook(db):
     from app.services.rejection_value_xlsx import build_xlsx
     _mrb(db, NOON, verified_reject_qty=3)
     wb = load_workbook(io.BytesIO(build_xlsx(S.build(db, D, D), generated_by="Accounts Desk")))
-    assert wb.sheetnames == ["Summary", "By Day", "By Defect", "Rejection Details"]
+    month = f"Report {D.strftime('%b')}-{D.year}"
+    assert wb.sheetnames == [month, "Summary", "By Day", "By Defect", "Rejection Details"]
     ws = wb["Rejection Details"]
     assert ws.freeze_panes == "A5" and ws["A4"].fill.fgColor.rgb.endswith("1E4E5C")
     assert ws["M5"].value == 150.0 and ws["J5"].value == 3
     assert wb["Summary"]["B8"].value == 150.0
+
+
+def test_month_sheet_matches_the_familiar_sales_and_rejection_layout(db):
+    import io
+    from openpyxl import load_workbook
+    from app.models.dispatch import Dispatch
+    from app.services.rejection_value_xlsx import build_xlsx
+    _mrb(db, NOON, verified_reject_qty=3)                      # 3 pcs x Rs 50 = Rs 150, stage F1
+    wo = db.query(WorkOrder).first()
+    db.add(Dispatch(work_order_id=wo.id, invoice_number="INV-X", dispatched_qty=10, unit_price=1000.0,
+                    total_invoice_value=10000.0, dispatch_date=NOON))
+    db.commit()
+    rep = S.build(db, D, D)
+    wb = load_workbook(io.BytesIO(build_xlsx(rep, monthly=S.monthly_figures(db, rep))))
+    ws = wb[f"Report {D.strftime('%b')}-{D.year}"]
+    assert ws["A1"].value.startswith("Sales Report") and ws["C1"].value == "Rejection Report"
+    assert [ws.cell(row=2, column=c).value for c in (1, 2)] == ["Date", "Daily Sales"]
+    heads = [str(ws.cell(row=2, column=c).value) for c in range(1, 10)]
+    assert not any("Weekly" in h for h in heads)
+    assert ws["C2"].value.startswith("F1") and ws["F2"].value.startswith("FI") and ws["G2"].value.startswith("Total")
+    assert abs(ws["B3"].value - 0.1) < 1e-9                     # Rs 10,000 = 0.10 lakh
+    assert abs(ws["C3"].value - 0.0015) < 1e-9                  # Rs 150 at F1 = 0.0015 lakh
+    assert ws["G3"].value == "=SUM(C3:F3)"

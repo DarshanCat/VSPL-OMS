@@ -123,6 +123,30 @@ class RejectionValueReportService:
         )
 
     @staticmethod
+    def monthly_figures(db: Session, rep: RejectionValueReportResponse) -> Dict[str, Dict]:
+        """Figures for the month-style Excel (Sales Report + Rejection Report): daily sales (dispatch value per IST day,
+        rupees) and customer-return credit notes per month (rupees). Read-only."""
+        from app.models.customer_return import CustomerReturn
+        from app.models.dispatch import Dispatch
+        lo = datetime.combine(rep.from_date - timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+        hi = datetime.combine(rep.to_date + timedelta(days=2), datetime.min.time(), tzinfo=timezone.utc)
+        sales: Dict[date, float] = {}
+        for d in db.query(Dispatch).filter(Dispatch.dispatch_date >= lo, Dispatch.dispatch_date < hi).all():
+            if d.dispatch_date is None:
+                continue
+            day = _ist_day(d.dispatch_date)
+            if rep.from_date <= day <= rep.to_date:
+                sales[day] = sales.get(day, 0.0) + float(d.total_invoice_value or 0)
+        credit: Dict[Tuple[int, int], float] = {}
+        for r in db.query(CustomerReturn).filter(CustomerReturn.complaint_date >= lo, CustomerReturn.complaint_date < hi).all():
+            if r.complaint_date is None:
+                continue
+            day = _ist_day(r.complaint_date)
+            if rep.from_date <= day <= rep.to_date:
+                credit[(day.year, day.month)] = credit.get((day.year, day.month), 0.0) + float(r.total_return_value or 0)
+        return {"sales": sales, "credit": credit}
+
+    @staticmethod
     def to_csv(rep: RejectionValueReportResponse, generated_by: Optional[str] = None) -> str:
         """Accounts-ready CSV: title block, summary, day-wise and defect-wise totals, then the ticket details.
         Starts with a UTF-8 BOM so Excel opens it correctly."""

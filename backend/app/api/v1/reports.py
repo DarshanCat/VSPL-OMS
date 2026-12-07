@@ -142,7 +142,8 @@ def export_rejections_xlsx(
     from app.services.rejection_value_xlsx import build_xlsx
     rep = RejectionValueReportService.build(db, from_date, to_date)
     return Response(
-        content=build_xlsx(rep, generated_by=getattr(user, "full_name", None) or getattr(user, "email", None)),
+        content=build_xlsx(rep, generated_by=getattr(user, "full_name", None) or getattr(user, "email", None),
+                           monthly=RejectionValueReportService.monthly_figures(db, rep)),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename=Rejection_Value_Report_{rep.from_date}_{rep.to_date}.xlsx"},
     )

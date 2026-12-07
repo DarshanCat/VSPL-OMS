@@ -1,8 +1,9 @@
 """Excel version of the daily rejection value report, styled like the AI-TMS Broken Tools export
 (teal header band, zebra rows, red key figures, frozen headers, filters, no gridlines)."""
 import io
-from datetime import datetime
-from typing import Optional
+import calendar
+from datetime import date, datetime, timedelta
+from typing import Dict, Optional
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -63,7 +64,98 @@ def _table(ws, headers, rows, widths, money_cols=(), center_cols=(), red_cols=()
     ws.print_title_rows = "4:4"
 
 
-def build_xlsx(rep: RejectionValueReportResponse, generated_by: Optional[str] = None) -> bytes:
+LAKH = 100000.0
+STAGES = ("F1", "F2", "F3", "FI")
+
+
+def _monthly_sheet(wb, rep, year: int, month: int, sales: Dict[date, float], credit_rupees: float):
+    """One month in the layout the plant already knows: Sales Report (date, daily sales, weekly plan, actual weekly sales)
+    beside the Rejection Report (F1, F2, F3, FI, total), all in Rs lakhs, with a totals row, credit notes and total sales."""
+    name = f"Report {calendar.month_abbr[month]}-{year}"
+    ws = wb.create_sheet(name)
+    ws.sheet_view.showGridLines = False
+    days = [date(year, month, d) for d in range(1, calendar.monthrange(year, month)[1] + 1)
+            if rep.from_date <= date(year, month, d) <= rep.to_date]
+    # rejection value per day per stage (lakhs)
+    rej: Dict[date, Dict[str, float]] = {}
+    other = False
+    for it in rep.items:
+        if it.day.year != year or it.day.month != month:
+            continue
+        st = (it.stage or "").strip().upper()
+        st = st if st in STAGES else "OTHER"
+        other = other or st == "OTHER"
+        rej.setdefault(it.day, {})
+        rej[it.day][st] = rej[it.day].get(st, 0.0) + (it.value or 0.0) / LAKH
+    cols = list(STAGES) + (["OTHER"] if other else [])
+    first_rej = 3
+    total_col = first_rej + len(cols)
+    cream, lav, green, navy = "FFF2CC", "D9D2E9", "C6E0B4", "2B2B4B"
+    thin = Side(style="thin", color="000000")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    f = lambda **k: Font(name="Calibri", size=k.pop("size", 10), **k)
+
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=2)
+    c = ws.cell(row=1, column=1, value=f"Sales Report {calendar.month_name[month]} -{year}")
+    c.font = f(size=12, bold=True); c.fill = _fill(cream); c.alignment = Alignment(horizontal="center", vertical="center")
+    ws.merge_cells(start_row=1, start_column=first_rej, end_row=1, end_column=total_col)
+    c = ws.cell(row=1, column=first_rej, value="Rejection Report")
+    c.font = f(size=12, bold=True); c.fill = _fill(green); c.alignment = Alignment(horizontal="center", vertical="center")
+    for col in range(1, total_col + 1):
+        ws.cell(row=1, column=col).border = box
+    ws.row_dimensions[1].height = 24
+    heads = ["Date", "Daily Sales"] + [f"{'Other' if x == 'OTHER' else x}\nRejection" for x in cols] + ["Total\nRejection"]
+    for j, h in enumerate(heads, 1):
+        c = ws.cell(row=2, column=j, value=h)
+        c.font = f(bold=True, size=9); c.border = box
+        c.fill = _fill(lav if j <= 2 else green); c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.row_dimensions[2].height = 30
+
+    r0 = 3
+    for i, d in enumerate(days):
+        r = r0 + i
+        ws.cell(row=r, column=1, value=d).number_format = "dd/mm/yyyy"
+        ws.cell(row=r, column=2, value=round(sales.get(d, 0.0) / LAKH, 4)).number_format = "0.00"
+        for k, st in enumerate(cols):
+            ws.cell(row=r, column=first_rej + k, value=round(rej.get(d, {}).get(st, 0.0), 4)).number_format = "0.00"
+        a, b = get_column_letter(first_rej), get_column_letter(first_rej + len(cols) - 1)
+        ws.cell(row=r, column=total_col, value=f"=SUM({a}{r}:{b}{r})").number_format = "0.00"
+        for col in range(1, total_col + 1):
+            cc = ws.cell(row=r, column=col); cc.border = box; cc.font = f(bold=col == total_col)
+            cc.alignment = Alignment(horizontal="left" if col == 1 else "right", vertical="center")
+    end = r0 + len(days) - 1
+    t = end + 1
+    for col in range(1, total_col + 1):
+        cc = ws.cell(row=t, column=col); cc.fill = _fill(navy); cc.border = box
+        cc.font = f(bold=True, color="FFFFFF"); cc.alignment = Alignment(horizontal="center" if col == 1 else "right")
+        L = get_column_letter(col)
+        if col == 2 or col >= first_rej:
+            cc.value = f"=SUM({L}{r0}:{L}{end})"; cc.number_format = "0.00"
+    ws.cell(row=t, column=total_col).fill = _fill("FFFF00"); ws.cell(row=t, column=total_col).font = f(bold=True, color="FF0000", size=11)
+    ws.cell(row=t + 2, column=1, value="Credit Notes(-)\nCustomer Rejection").font = f(bold=True, size=8, color="FF0000")
+    ws.cell(row=t + 2, column=1).alignment = Alignment(wrap_text=True, horizontal="center")
+    c = ws.cell(row=t + 2, column=2, value=round(credit_rupees / LAKH, 4)); c.number_format = "0.00"; c.font = f(bold=True, size=12, color="FF0000")
+    ws.row_dimensions[t + 2].height = 26
+    ws.cell(row=t + 3, column=1, value="Total sales").font = f(bold=True, color="FFFFFF"); ws.cell(row=t + 3, column=1).fill = _fill("000000")
+    c = ws.cell(row=t + 3, column=2, value=f"=B{t}-B{t + 2}"); c.number_format = "0.00"; c.font = f(bold=True, size=12, color="FFFFFF"); c.fill = _fill("000000")
+    ws.merge_cells(start_row=t + 2, start_column=first_rej, end_row=t + 2, end_column=total_col - 1)
+    c = ws.cell(row=t + 2, column=first_rej, value="Total Internal Rejection"); c.font = f(bold=True, size=9); c.alignment = Alignment(horizontal="center", vertical="center")
+    for col in range(first_rej, total_col + 1):
+        ws.cell(row=t + 2, column=col).fill = _fill("00E5E5"); ws.cell(row=t + 2, column=col).border = box
+    c = ws.cell(row=t + 2, column=total_col, value=f"={get_column_letter(total_col)}{t}"); c.number_format = "0.00"; c.font = f(bold=True, size=11)
+    ws.cell(row=t + 5, column=1, value="All figures in Rs lakhs. Daily sales = invoice value of goods dispatched that day. Rejection = pieces rejected by Quality (MRB) x product price, by stage. "
+            "Totals are formulas and update by themselves.").font = f(size=8, italic=True, color=GREY)
+    ws.column_dimensions["A"].width = 14
+    ws.column_dimensions["B"].width = 13
+    for col in range(first_rej, total_col + 1):
+        ws.column_dimensions[get_column_letter(col)].width = 11
+    ws.freeze_panes = "B3"
+    ws.page_setup.orientation = "portrait"; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+
+def build_xlsx(rep: RejectionValueReportResponse, generated_by: Optional[str] = None,
+               monthly: Optional[Dict[str, Dict]] = None) -> bytes:
     period = rep.from_date.strftime("%d %b %Y") if rep.from_date == rep.to_date else f"{rep.from_date.strftime('%d %b %Y')} to {rep.to_date.strftime('%d %b %Y')}"
     sub = f"{COMPANY}  |  {SYSTEM}  |  Period: {period}"
     wb = Workbook()
@@ -140,6 +232,19 @@ def build_xlsx(rep: RejectionValueReportResponse, generated_by: Optional[str] = 
            [7, 13, 13, 13, 24, 16, 36, 20, 9, 12, 14, 14, 18, 18],
            money_cols=(11, 13), center_cols=(1, 2, 3, 4, 9, 10, 12), red_cols=(13,), date_cols=(2,),
            total=["", "", "", "", "", "", "", "", "Total", rep.total_pieces, "", "", rep.total_value, ""] if rows else None)
+
+    # ---- Month sheets (the familiar Sales + Rejection report), placed first
+    sales = (monthly or {}).get("sales", {})
+    credit = (monthly or {}).get("credit", {})
+    y, m = rep.from_date.year, rep.from_date.month
+    month_sheets = []
+    while (y, m) <= (rep.to_date.year, rep.to_date.month):
+        _monthly_sheet(wb, rep, y, m, sales, credit.get((y, m), 0.0))
+        month_sheets.append(wb[f"Report {calendar.month_abbr[m]}-{y}"])
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    for k, sh in enumerate(month_sheets):
+        wb.move_sheet(sh, offset=-(wb.index(sh) - k))
+    wb.active = 0
 
     out = io.BytesIO(); wb.save(out)
     return out.getvalue()
