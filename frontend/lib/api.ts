@@ -3267,15 +3267,16 @@ export interface SAWoStage { stage: string; target: number; ent: number; ok: num
 export interface SAWoState {
   wo_number: string; status: string; current_stage: string; quantity: number; oar_number?: string | null; part_number?: string | null;
   stages: SAWoStage[]; packing: { packed: number; pending: number; ready: number; dispatched: number; status: string } | null;
-  dispatched_qty: number; vendor_trips: { dc: string; status: string; sent: number; received: number }[]; merged: boolean;
+  dispatched_qty: number; vendor_trips: { dc: string; status: string; stage?: string; at_vendor?: number; sent: number; received: number }[]; merged: boolean;
   targets: string[]; version: string;
+  allocations: { order_id: string; oar?: string | null; qty: number }[]; payments_total: number;
 }
 export interface SAWoResult { applied: boolean; wo_number: string; changes: Record<string, { from: any; to: any }>; notes: string[]; after: SAWoState }
 export async function saWoState(woNumber: string): Promise<SAWoState> {
   const { data } = await api.get(`/api/v1/superadmin-wo/${encodeURIComponent(woNumber.trim())}`);
   return data;
 }
-export async function saWoApply(woNumber: string, body: { action: "set_quantity" | "place"; new_qty?: number; target?: string; reason: string; expected_version: string; dry_run?: boolean }): Promise<SAWoResult> {
+export async function saWoApply(woNumber: string, body: { action: "set_quantity" | "place"; new_qty?: number; target?: string; reason: string; expected_version: string; dry_run?: boolean; allocations?: Record<string, number>; force_payments?: boolean }): Promise<SAWoResult> {
   const { data } = await api.post(`/api/v1/superadmin-wo/${encodeURIComponent(woNumber)}`, body);
   return data;
 }

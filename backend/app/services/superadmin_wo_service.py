@@ -90,26 +90,35 @@ def state(db: Session, wo_number: str) -> Dict[str, Any]:
                                             "dispatched": pr.dispatched_qty, "status": pr.status},
         "dispatched_qty": sum(d.dispatched_qty or 0 for d in disp),
         "dispatches": [{"invoice": d.invoice_number, "qty": d.dispatched_qty, "value": d.total_invoice_value, "paid": d.paid_amount or 0} for d in disp],
-        "vendor_trips": [{"dc": t.dc_number, "status": t.status, "sent": t.dispatched_qty, "received": t.received_qty} for t in trips],
+        "vendor_trips": [{"dc": t.dc_number, "status": t.status, "stage": t.dispatch_stage, "source_state": t.source_state,
+                          "sent": t.dispatched_qty, "received": t.received_qty, "scrap": t.scrap_qty or 0, "at_vendor": _at_vendor(t)} for t in trips],
         "merged": merged,
+        "allocations": [{"order_id": str(a.order_id), "oar": a.order.oar_number if a.order else None, "qty": a.allocated_qty}
+                        for a in db.query(WorkOrderOARAllocation).filter(WorkOrderOARAllocation.work_order_id == wo.id)
+                        .order_by(WorkOrderOARAllocation.created_at).all()],
+        "payments_total": _payments_total(db, disp),
         "targets": [r.stage for r in routes if r.stage.upper() != "DISPATCH"] + [BSR_READY],
     }
     out["version"] = hashlib.sha256(json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:20]
     return out
 
 
-def _check_allowed(db: Session, wo: WorkOrder, st: Dict[str, Any]) -> None:
-    if st["merged"]:
-        raise _bad("This is a merged work order (several OARs). Change it in the Data Editor instead.")
-    if st["status"] in ("closed",):
-        raise _bad("This work order is closed.")
-    for t in st["vendor_trips"]:
-        if t["status"] in OPEN_TRIP:
-            raise _bad(f"Pieces are currently at a vendor (DC {t['dc']}). Receive or cancel that trip first.")
+def _at_vendor(t: VendorDispatch) -> int:
+    if t.status not in OPEN_TRIP:
+        return 0
+    return max((t.dispatched_qty or 0) - (t.received_qty or 0) - (t.scrap_qty or 0), 0)
+
+
+def _payments_total(db: Session, disp) -> float:
+    from app.models.accounts import InvoicePayment
+    nums = {d.invoice_number for d in disp if d.invoice_number}
+    if not nums:
+        return 0.0
+    return float(sum(float(p.amount or 0) for p in db.query(InvoicePayment).filter(InvoicePayment.invoice_number.in_(nums)).all()))
 
 
 # ---------------------------------------------------------------------------------------------------- reversing dispatches
-def _reverse_dispatches(db: Session, wo: WorkOrder, actor: User, notes: List[str]) -> None:
+def _reverse_dispatches(db: Session, wo: WorkOrder, actor: User, notes: List[str], force_payments: bool = False) -> None:
     """Moving a dispatched work order back un-dispatches it: the dispatch records are removed and everything that was
     derived from them follows (accounts invoice amount, tax-invoice line, PO closed-by-dispatch). Refused only where
     money is involved (a payment is recorded), because a payment cannot simply vanish."""
@@ -122,10 +131,19 @@ def _reverse_dispatches(db: Session, wo: WorkOrder, actor: User, notes: List[str
     for d in ds:
         pays = db.query(InvoicePayment).filter(InvoicePayment.invoice_number == d.invoice_number).all()
         if (d.paid_amount or 0) > 0 or pays:
-            raise _bad(f"Invoice {d.invoice_number} already has a payment recorded. Reverse that payment first (Invoices & Payments), "
-                       f"then move the work order back.")
+            total = sum(float(p.amount or 0) for p in pays) or (d.paid_amount or 0)
+            if not force_payments:
+                raise _bad(f"Invoice {d.invoice_number} has payments recorded (Rs {total:,.2f}). Tick 'also remove the recorded payments' "
+                           f"to reverse them together with the dispatch, or reverse the payment in Invoices & Payments first.", 409)
+            others = db.query(Dispatch).filter(Dispatch.invoice_number == d.invoice_number, Dispatch.work_order_id != wo.id).count()
+            if others:
+                raise _bad(f"Invoice {d.invoice_number} also covers shipments of other work orders, so its payments cannot be removed here. "
+                           f"Reverse the payment in Invoices & Payments.", 409)
+            for p in pays:
+                notes.append(f"Payment of Rs {float(p.amount or 0):,.2f} on {d.invoice_number} (ref {p.reference or '-'}) removed together with the dispatch")
+                db.delete(p)
     if db.query(CustomerReturn).filter(CustomerReturn.original_wo_id == wo.id).first() is not None:
-        raise _bad("A customer return exists for this work order. Settle the return first, then move the work order back.")
+        notes.append("A customer return exists for this work order; it stays on record unchanged")
     numbers = {d.invoice_number for d in ds}
     for d in ds:
         notes.append(f"Dispatch {d.invoice_number}: {d.dispatched_qty} pcs, value {d.total_invoice_value} reversed (removed)")
@@ -170,34 +188,88 @@ def _reverse_dispatches(db: Session, wo: WorkOrder, actor: User, notes: List[str
 
 
 # ---------------------------------------------------------------------------------------------------- operations
-def _set_quantity(db: Session, wo: WorkOrder, new_qty: int, notes: List[str]) -> None:
+def _set_quantity(db: Session, wo: WorkOrder, new_qty: int, notes: List[str], allocations: Optional[Dict[str, int]] = None) -> None:
     routes = _routes(db, wo)
     if new_qty < 1:
         raise _bad("Quantity must be at least 1.")
+    names = [r.stage for r in routes]
     wips = {r.stage: _wip(db, wo, r.stage, lock=True) for r in routes}
-    first = routes[0].stage
-    advanced = max([w.ok_qty + w.rejected_qty for w in wips.values()] + [0])
-    if new_qty < advanced:
-        raise _bad(f"{advanced} pieces are already recorded as made or rejected, so the quantity cannot go below {advanced}. "
-                   f"Move the work order back first, or use the Data Editor.")
     old = wo.physical_wo_qty
+    pr = db.query(PackingRecord).filter(PackingRecord.work_order_id == wo.id).with_for_update().first()
+    if pr is not None and (pr.dispatched_qty or 0) > new_qty:
+        raise _bad(f"{pr.dispatched_qty} pieces were already dispatched, more than the new quantity {new_qty}. "
+                   f"Move the work order back first (that reverses the dispatch), then change the quantity.")
+    # the work order's own numbers
     wo.physical_wo_qty = new_qty
     diff = new_qty - old
     if diff > 0:
         wo.excess_qty = (wo.excess_qty or 0) + diff
-        wo.shortfall = "No" if (wo.shortfall_qty or 0) - diff <= 0 else wo.shortfall
         wo.shortfall_qty = max(0, (wo.shortfall_qty or 0) - diff)
+        if wo.shortfall_qty == 0:
+            wo.shortfall = "No"
     else:
         wo.shortfall = "YES"
         wo.shortfall_qty = (wo.shortfall_qty or 0) - diff
         wo.shortfall_reason = wo.shortfall_reason or "Quantity reduced by super admin"
     for r in routes:
         r.stage_target_qty = new_qty
-    wips[first].ent_qty = new_qty
-    notes.append(f"Work order quantity {old} -> {new_qty}; every stage target set to {new_qty}; {first} entered quantity set to {new_qty}")
+    notes.append(f"Work order quantity {old} -> {new_qty}; every stage target set to {new_qty}")
+    # pieces recorded beyond the new quantity are trimmed from every stage (they no longer belong to this order)
+    trimmed = []
+    for i, st in enumerate(names):
+        w = wips[st]
+        before = (w.ent_qty, w.ok_qty)
+        w.ent_qty = new_qty if i == 0 else min(w.ent_qty or 0, new_qty)
+        w.ok_qty = min(w.ok_qty or 0, max(w.ent_qty - (w.rejected_qty or 0), 0))
+        w.received_qty = w.ent_qty
+        if before != (w.ent_qty, w.ok_qty) and i > 0:
+            trimmed.append(f"{st} {before} -> ({w.ent_qty}, {w.ok_qty})")
+    if trimmed:
+        notes.append("Stage counters (entered, ok) trimmed to the new quantity: " + "; ".join(trimmed))
+    if pr is not None:
+        cap = new_qty
+        for fld in ("fi_approved_qty", "available_for_packing", "received_qty"):
+            setattr(pr, fld, min(getattr(pr, fld) or 0, cap))
+        pr.packed_qty = min(pr.packed_qty or 0, cap)
+        pr.ready_for_dispatch_qty = max(min(pr.ready_for_dispatch_qty or 0, cap - (pr.dispatched_qty or 0)), 0)
+        pr.pending_qty = max(cap - (pr.packed_qty or 0), 0) if (pr.pending_qty or 0) > 0 else 0
+        pr.pending_qty = min(pr.pending_qty or 0, cap - (pr.packed_qty or 0))
+        notes.append("Packing record trimmed to the new quantity")
+    # merged work orders: the per-OAR quantities follow
+    allocs = (db.query(WorkOrderOARAllocation).filter(WorkOrderOARAllocation.work_order_id == wo.id)
+              .order_by(WorkOrderOARAllocation.created_at).with_for_update().all())
+    if allocs:
+        if allocations:
+            if set(allocations) != {str(a.order_id) for a in allocs}:
+                raise _bad("The quantities given do not match this work order's OARs.")
+            if sum(int(v) for v in allocations.values()) != new_qty or any(int(v) < 0 for v in allocations.values()):
+                raise _bad(f"The OAR quantities must add up to the new quantity {new_qty}.")
+            target = {k: int(v) for k, v in allocations.items()}
+        else:
+            target = {str(a.order_id): a.allocated_qty for a in allocs}
+            left = diff
+            for a in reversed(allocs):             # change the last OAR first, then the one before it
+                k = str(a.order_id)
+                if left < 0:
+                    cut_ = min(-left, target[k])
+                    target[k] -= cut_
+                    left += cut_
+                elif left > 0:
+                    target[k] += left
+                    left = 0
+            if left:
+                raise _bad("Could not spread the quantity change over the OARs.")
+        for a in allocs:
+            k = str(a.order_id)
+            if target[k] != a.allocated_qty:
+                notes.append(f"OAR {a.order.oar_number if a.order else k}: allocated {a.allocated_qty} -> {target[k]}")
+                if target[k] == 0:
+                    db.delete(a)
+                else:
+                    a.allocated_qty = target[k]
 
 
-def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str]) -> Dict[str, Any]:
+def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str], force_payments: bool = False) -> Dict[str, Any]:
     routes = _routes(db, wo)
     names = [r.stage for r in routes]
     pk = next((i for i, s in enumerate(names) if _is_packing(s)), None)
@@ -217,31 +289,54 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
     qty_total = wo.physical_wo_qty
     wips = {s: _wip(db, wo, s, lock=True) for s in names}
 
-    # derive piece counts backwards from the target stage so earlier rejections stay and the chain is exact
+    # pieces that are out at a vendor stay at the vendor, held at the stage they left from
+    vunp = {s: 0 for s in names}     # sent unprocessed: entered the stage but not worked
+    vcomp = {s: 0 for s in names}    # sent after the stage's work: passed the stage but not yet moved on
+    trips = db.query(VendorDispatch).filter(VendorDispatch.work_order_id == wo.id, VendorDispatch.status.in_(OPEN_TRIP)).all()
+    for tr in trips:
+        rem = _at_vendor(tr)
+        if rem <= 0:
+            continue
+        if tr.source_state is None:
+            raise _bad(f"DC {tr.dc_number} is an earlier-style vendor record ({rem} pieces at the vendor). Receive or cancel it in Vendor Tracking first.")
+        if tr.dispatch_stage not in names:
+            raise _bad(f"Pieces are at a vendor from '{tr.dispatch_stage}', which is not on this route.")
+        if names.index(tr.dispatch_stage) > t:
+            raise _bad(f"{rem} pieces are at a vendor from {tr.dispatch_stage}, which is after {target}. Receive them first, or choose "
+                       f"{tr.dispatch_stage} or a later stage.", 409)
+        (vcomp if tr.source_state == "COMPLETED" else vunp)[tr.dispatch_stage] += rem
+        notes.append(f"{rem} pieces at vendor (DC {tr.dc_number}) stay at the vendor")
+    v_total = sum(vunp.values()) + sum(vcomp.values())
+
     rej = {s: wips[s].rejected_qty or 0 for s in names}
-    q = [0] * len(names)
-    good = qty_total - sum(rej[s] for s in names[:t])
+    good = qty_total - sum(rej[s] for s in names[:t]) - v_total
     if good < 0:
-        raise _bad("Rejections recorded before this stage are more than the work order quantity.")
-    q[t] = good
+        raise _bad("Rejections and pieces at the vendor are more than the work order quantity.")
+    # entered / ok per stage, derived backwards from the target so earlier rejections and vendor pieces stay exact
+    ent = [0] * len(names)
+    ok = [0] * len(names)
+    ent[t] = good + vunp[names[t]] + vcomp[names[t]]
+    ok[t] = vcomp[names[t]]
     for i in range(t - 1, -1, -1):
-        q[i] = q[i + 1] + rej[names[i]]
-    # q[i] = pieces entering stage i ; stage i passes q[i] - rej[i] = q[i+1]
-    later_rej = [s for s in names[t:] if rej[s] > 0]
-    if later_rej:
-        notes.append("Rejection counts recorded at this and later stages (" + ", ".join(f"{s}: {rej[s]}" for s in later_rej) +
+        ok[i] = ent[i + 1] + vcomp[names[i]]
+        ent[i] = ok[i] + rej[names[i]] + vunp[names[i]]
+    if ent[0] != qty_total:
+        raise _bad(f"Piece counts do not add up ({ent[0]} entered at {names[0]} but the work order is {qty_total}).")
+    cleared = [s for s in names[t:] if rej[s] > 0]
+    if cleared:
+        notes.append("Rejection counts recorded at this and later stages (" + ", ".join(f"{s}: {rej[s]}" for s in cleared) +
                      ") are cleared; their Quality tickets stay in MRB")
 
     if dispatched or (pr is not None and (pr.dispatched_qty or 0) > 0):
-        _reverse_dispatches(db, wo, actor, notes)
+        _reverse_dispatches(db, wo, actor, notes, force_payments)
 
     before = {s: (wips[s].ent_qty, wips[s].ok_qty, wips[s].rejected_qty) for s in names}
     for i, s in enumerate(names):
         w = wips[s]
         if i < t:
-            w.ent_qty, w.ok_qty, w.rejected_qty = q[i], q[i + 1], rej[s]
+            w.ent_qty, w.ok_qty, w.rejected_qty = ent[i], ok[i], rej[s]
         elif i == t:
-            w.ent_qty, w.ok_qty, w.rejected_qty = good, 0, 0
+            w.ent_qty, w.ok_qty, w.rejected_qty = ent[i], ok[i], 0
         else:
             w.ent_qty = w.ok_qty = w.rejected_qty = 0
         w.received_qty = w.ent_qty
@@ -251,7 +346,7 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
         notes.append("Stage counters (entered, ok, rejected): " + "; ".join(
             f"{s} {before[s]} -> ({wips[s].ent_qty}, {wips[s].ok_qty}, {wips[s].rejected_qty})" for s in changed))
 
-    # packing record: rebuilt when the work order is at/after Packing, removed when it moves back before it
+    # packing record: rebuilt when the work order is at Packing/BSR, removed when it moves back before it
     if pr is not None:
         db.delete(pr)
         db.flush()
@@ -277,7 +372,6 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
         wo.status = WOStatus.RELEASED
     else:
         wo.status = WOStatus.IN_PRODUCTION
-    # one ledger row for the move
     prev = wo.current_stage or names[0]
     db.add(ProductionMovement(
         movement_id=_next_movement_id(db), source_type="SYSTEM", work_order_id=wo.id,
@@ -300,19 +394,18 @@ def _verify(db: Session, wo: WorkOrder, plan: Dict[str, Any]) -> None:
     for i, s in enumerate(names):
         w = db.query(StageWIP).filter(StageWIP.work_order_id == wo.id, StageWIP.stage == s).first()
         inproc, onhand = (w.inproc_qty if w else 0), (w.onhand_qty if w else 0)
-        if i < t and (inproc or onhand):
-            problems.append(f"{s} would still hold {inproc + onhand} pieces")
-        if i > t and (inproc or onhand):
+        if i != t and (inproc or onhand):
             problems.append(f"{s} would hold {inproc + onhand} pieces")
         if i == t and (inproc + onhand) != good:
             problems.append(f"{s} would hold {inproc + onhand} instead of {good}")
     if problems:
         raise _bad("The recalculated balances do not match what was asked, so nothing was saved: " + "; ".join(problems) +
-                   ". (Usually caused by vendor trips on this work order; fix those first or use the Data Editor.)", status.HTTP_409_CONFLICT)
+                   ". Tell me the work order number and I will look at it.", status.HTTP_409_CONFLICT)
 
 
 def apply(db: Session, wo_number: str, action: str, reason: str, expected_version: str, actor: User,
-          new_qty: Optional[int] = None, target: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
+          new_qty: Optional[int] = None, target: Optional[str] = None, dry_run: bool = False,
+          allocations: Optional[Dict[str, int]] = None, force_payments: bool = False) -> Dict[str, Any]:
     reason = (reason or "").strip()
     if len(reason) < 3:
         raise _bad("A reason is required (at least 3 characters).")
@@ -323,17 +416,16 @@ def apply(db: Session, wo_number: str, action: str, reason: str, expected_versio
         before = state(db, wo_number)
         if before["version"] != expected_version:
             raise _bad("This work order changed after you opened it. Reload it and try again.", status.HTTP_409_CONFLICT)
-        _check_allowed(db, wo, before)
         notes: List[str] = []
         plan = None
         if action == "set_quantity":
             if new_qty is None or int(new_qty) == wo.physical_wo_qty:
                 raise _bad("Enter a new quantity different from the current one.")
-            _set_quantity(db, wo, int(new_qty), notes)
+            _set_quantity(db, wo, int(new_qty), notes, allocations)
         else:
             if not target:
                 raise _bad("Choose the stage to place the work order at.")
-            plan = _place(db, wo, target, actor, notes)
+            plan = _place(db, wo, target, actor, notes, force_payments)
         db.flush()
         OMSIntegrationService.recompute_work_order(db, wo)
         db.flush()

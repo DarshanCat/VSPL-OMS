@@ -17,23 +17,40 @@ export function WoControl({ woNumber }: { woNumber: string }) {
   const [done, setDone] = useState<SAWoResult | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [alloc, setAlloc] = useState<Record<string, string>>({});
+  const [forcePay, setForcePay] = useState(false);
 
   const load = async () => {
     setErr(""); setPreview(null); setDone(null); setSt(null);
     try {
       const s = await saWoState(woNumber);
-      setSt(s); setTarget(s.targets[0]); setQty(String(s.quantity)); setReason("");
+      setSt(s); setTarget(s.targets[0]); setQty(String(s.quantity)); setReason(""); setForcePay(false);
+      setAlloc(Object.fromEntries(s.allocations.map((a) => [a.order_id, String(a.qty)])));
     } catch (e) { setErr(errText(e)); }
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [woNumber]);
+
+  // merged work order: when the total changes, the last OAR gives up / takes the difference first (you can edit each OAR)
+  const respread = (total: number) => {
+    if (!st || st.allocations.length < 2) return;
+    let diff = total - st.quantity;
+    const next: Record<string, number> = Object.fromEntries(st.allocations.map((a) => [a.order_id, a.qty]));
+    for (const a of [...st.allocations].reverse()) {
+      if (diff < 0) { const c = Math.min(-diff, next[a.order_id]); next[a.order_id] -= c; diff += c; }
+      else if (diff > 0) { next[a.order_id] += diff; diff = 0; }
+    }
+    setAlloc(Object.fromEntries(Object.entries(next).map(([k, v]) => [k, String(v)])));
+  };
+  const allocSum = Object.values(alloc).reduce((n, v) => n + (Number(v) || 0), 0);
+  const merged = !!st && st.allocations.length > 1;
 
   const run = async (dry: boolean) => {
     if (!st) return;
     setBusy(true); setErr("");
     try {
       const r = await saWoApply(st.wo_number, {
-        action: mode, reason, expected_version: st.version, dry_run: dry,
-        ...(mode === "place" ? { target } : { new_qty: Number(qty) }),
+        action: mode, reason, expected_version: st.version, dry_run: dry, force_payments: forcePay,
+        ...(mode === "place" ? { target } : { new_qty: Number(qty), ...(merged ? { allocations: Object.fromEntries(Object.entries(alloc).map(([k, v]) => [k, Number(v) || 0])) } : {}) }),
       });
       if (dry) setPreview(r); else { setDone(r); setSt(r.after); setPreview(null); setReason(""); }
     } catch (e) { setErr(errText(e)); setPreview(null); } finally { setBusy(false); }
@@ -70,8 +87,8 @@ export function WoControl({ woNumber }: { woNumber: string }) {
                   </tbody>
                 </table>
               </div>
-              {st.vendor_trips.length > 0 && <div className="text-[11px] text-amber-600 dark:text-amber-400">Vendor trips: {st.vendor_trips.map((t) => `${t.dc} ${t.status} (${t.received}/${t.sent})`).join(", ")}</div>}
-              {st.merged && <div className="text-[11px] text-amber-600 dark:text-amber-400">Merged work order: change it in the Data Editor instead.</div>}
+              {st.vendor_trips.length > 0 && <div className="text-[11px] text-amber-600 dark:text-amber-400">Vendor trips: {st.vendor_trips.map((t) => `${t.dc} ${t.status} from ${t.stage} (${t.received}/${t.sent} back${t.at_vendor ? `, ${t.at_vendor} at vendor` : ""})`).join(", ")}</div>}
+              {st.merged && <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Merged work order: {st.allocations.map((a) => `${a.oar || "OAR"} ${a.qty}`).join(" + ")}</div>}
             </div>
 
             <div className={`${card} p-4 space-y-3`}>
@@ -90,7 +107,24 @@ export function WoControl({ woNumber }: { woNumber: string }) {
               ) : (
                 <label className="block text-[11px] text-zinc-500 dark:text-zinc-400">
                   New quantity
-                  <input type="number" min={1} value={qty} onChange={(e) => { setQty(e.target.value); setPreview(null); }} className={`${input} block mt-1 w-40`} />
+                  <input type="number" min={1} value={qty} onChange={(e) => { setQty(e.target.value); setPreview(null); respread(Number(e.target.value) || 0); }} className={`${input} block mt-1 w-40`} />
+                </label>
+              )}
+              {mode === "set_quantity" && merged && (
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 p-3 space-y-1.5">
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Quantity per OAR (the last OAR changes first; you can edit each one). Total must be {qty || 0}: now {allocSum}.</div>
+                  {st.allocations.map((a) => (
+                    <label key={a.order_id} className="flex items-center gap-2 text-xs text-zinc-800 dark:text-zinc-100">
+                      <span className="w-40 font-mono">{a.oar || a.order_id.substring(0, 8)}</span>
+                      <input type="number" min={0} value={alloc[a.order_id] ?? ""} onChange={(e) => { setAlloc({ ...alloc, [a.order_id]: e.target.value }); setPreview(null); }} className={`${input} w-28`} />
+                    </label>
+                  ))}
+                </div>
+              )}
+              {mode === "place" && st.payments_total > 0 && (
+                <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
+                  <input type="checkbox" checked={forcePay} onChange={(e) => { setForcePay(e.target.checked); setPreview(null); }} />
+                  This work order has dispatches with payments recorded (Rs {st.payments_total.toLocaleString("en-IN")}). Also remove those payments together with the dispatch.
                 </label>
               )}
               <label className="block text-[11px] text-zinc-500 dark:text-zinc-400">

@@ -80,14 +80,54 @@ def test_recorded_rejections_are_kept_and_counts_stay_exact(db):
     assert (f2["ent"], f2["ok"]) == (95, 95) and fi["ent"] == 95 and fi["inproc"] == 95
 
 
-def test_change_quantity_and_floor(db):
+def test_change_quantity_up_and_below_what_was_produced(db):
     _do(db, "set_quantity", new_qty=120)
     st = svc.state(db, "WO-1")
     assert st["quantity"] == 120 and _stage(db, "F1")["ent"] == 120 and all(s["target"] == 120 for s in st["stages"])
     _do(db, "place", target="FI")
-    with pytest.raises(HTTPException) as e:
-        _do(db, "set_quantity", new_qty=50)
-    assert e.value.status_code == 422 and svc.state(db, "WO-1")["quantity"] == 120
+    _do(db, "set_quantity", new_qty=110)            # demand dropped below what is already at FI: counts are trimmed, not refused
+    st = svc.state(db, "WO-1")
+    assert st["quantity"] == 110 and _stage(db, "F1")["ent"] == 110 and _stage(db, "FI")["ent"] == 110
+    assert _stage(db, "FI")["inproc"] == 110 and _stage(db, "F2")["ok"] == 110
+
+
+def test_merged_work_order_quantity_follows_the_oars(db):
+    from app.models.work_order import WorkOrderOARAllocation
+    wo = db.query(WorkOrder).first(); o1 = db.query(Order).first()
+    cust = db.query(Customer).first(); part = db.query(Part).first()
+    o2 = Order(customer_id=cust.id, part_id=part.id, customer_po="PO-2", po_qty=40, status=OrderStatus.ACCEPT, oar_number="OAR-2")
+    db.add(o2); db.flush()
+    db.add_all([WorkOrderOARAllocation(work_order_id=wo.id, order_id=o1.id, allocated_qty=60),
+                WorkOrderOARAllocation(work_order_id=wo.id, order_id=o2.id, allocated_qty=40)])
+    db.commit()
+    assert svc.state(db, "WO-1")["merged"] is True
+    _do(db, "set_quantity", new_qty=95)             # the last OAR gives up the 5
+    got = {a["oar"] or a["order_id"]: a["qty"] for a in svc.state(db, "WO-1")["allocations"]}
+    assert sorted(got.values()) == [35, 60]
+    # explicit split
+    st = svc.state(db, "WO-1")
+    _do(db, "set_quantity", new_qty=90, allocations={st["allocations"][0]["order_id"]: 50, st["allocations"][1]["order_id"]: 40})
+    assert sorted(a["qty"] for a in svc.state(db, "WO-1")["allocations"]) == [40, 50]
+    with pytest.raises(HTTPException):
+        _do(db, "set_quantity", new_qty=80, allocations={st["allocations"][0]["order_id"]: 50, st["allocations"][1]["order_id"]: 40})
+    _do(db, "place", target="FI")                   # merged work orders can be moved too
+    assert svc.state(db, "WO-1")["current_stage"] == "FI"
+
+
+def test_pieces_at_a_vendor_stay_there_when_the_rest_are_placed(db):
+    wo = db.query(WorkOrder).first()
+    f1 = db.query(StageWIP).filter(StageWIP.stage == "F1").first()
+    f1.ok_qty, f1.inproc_qty = 100, 0
+    f2 = db.query(StageWIP).filter(StageWIP.stage == "F2").first()
+    f2.ent_qty, f2.inproc_qty = 100, 100
+    db.add(VendorDispatch(work_order_id=wo.id, dispatch_stage="F2", source_state="UNPROCESSED", vendor_name="V", dc_number="DC-9",
+                          dispatched_qty=100, received_qty=40, scrap_qty=0, status="PARTIALLY_RECEIVED"))
+    db.commit()
+    _do(db, "place", target="FI")                   # 40 back in house go to FI, 60 stay at the vendor
+    f2, fi = _stage(db, "F2"), _stage(db, "FI")
+    assert fi["inproc"] == 40 and fi["ent"] == 40
+    assert (f2["ent"], f2["ok"], f2["inproc"], f2["onhand"]) == (100, 40, 0, 0)
+    assert svc.state(db, "WO-1")["vendor_trips"][0]["at_vendor"] == 60
 
 
 def test_preview_changes_nothing_and_stale_version_refused(db):
@@ -130,7 +170,7 @@ def test_moving_back_after_dispatch_reverses_the_dispatch_and_updates_accounts(d
     assert any("reversed" in n for n in r["notes"])
 
 
-def test_moving_back_is_refused_only_when_a_payment_exists(db):
+def test_payment_blocks_moving_back_unless_removal_is_chosen(db):
     from app.models.accounts import InvoicePayment
     from datetime import date
     _do(db, "place", target="BSR_READY")
@@ -141,5 +181,8 @@ def test_moving_back_is_refused_only_when_a_payment_exists(db):
     db.commit()
     with pytest.raises(HTTPException) as e:
         _do(db, "place", target="F2")
-    assert e.value.status_code == 422 and "payment" in e.value.detail
-    assert db.query(Dispatch).count() == 1 and svc.state(db, "WO-1")["packing"]["dispatched"] == 100
+    assert e.value.status_code == 409 and "payments" in e.value.detail
+    assert db.query(Dispatch).count() == 1
+    r = _do(db, "place", target="F2", force_payments=True)
+    assert db.query(Dispatch).count() == 0 and db.query(InvoicePayment).count() == 0
+    assert any("removed together" in n for n in r["notes"])
