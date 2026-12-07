@@ -327,9 +327,8 @@ def test_update_plan_refusals_and_warnings(env):
     with pytest.raises(HTTPException) as e:
         SP.update_plan(env.db, wo.wo_number, [{"stage": "XX", "planned_end": d(3)}], None, "no gate", None, env.ppc)
     assert "not a gate" in str(e.value.detail)
-    with pytest.raises(HTTPException) as e:
-        SP.update_plan(env.db, wo.wo_number, [{"stage": "F1", "planned_end": d(7)}], None, "finished", None, env.ppc)
-    assert "already finished" in str(e.value.detail)
+    late = SP.update_plan(env.db, wo.wo_number, [{"stage": "F1", "planned_end": d(7)}], None, "finished", None, env.ppc)
+    assert any("recorded late" in w["message"] for w in late["warnings"])      # finished gate: allowed, flagged
     out = SP.update_plan(env.db, wo.wo_number, [{"stage": "DISPATCH", "planned_start": d(12), "planned_end": d(14)}], None, "late plan", None, env.ppc)
     assert any("after the commitment date" in w["message"] for w in out["warnings"])
 
@@ -447,7 +446,7 @@ def test_checks_errors_for_every_bad_row_and_blank_means_no_change(env):
     msgs = {(r["wo_number"], r["stage"]): r["message"] for r in out["rows"] if r["result"] == "ERROR"}
     assert "not a readable date" in msgs[("WO-A", "F2")]
     assert "not a gate" in msgs[("WO-B", "F1")]
-    assert "already finished" in msgs[("WO-D", "F1")]
+    assert ("WO-D", "F1") not in msgs                              # finished gate: no longer an error ...
     assert "not found" in msgs[("WO-NOPE", None)]
     assert "not in this setup" in msgs[("WO-F", None)]
     assert "in setup" in msgs[("WO-F", None)]                       # names the setup it is really in
@@ -876,3 +875,23 @@ def test_exported_setup_and_wo_columns_are_text_so_excel_keeps_them(env):
     s, a, b = _setup_with_two(env)
     ws = _sheet(excel.export_setup(env.db, "S-X", env.ppc)[0])["PLAN"]
     assert ws.cell(2, _col(ws, "Setup No")).number_format == "@" and ws.cell(2, _col(ws, "WO No")).number_format == "@"
+
+
+def test_finished_gate_accepts_late_dates_from_the_sheet_with_a_warning(env):
+    s = mksetup(env, "S-LATE")
+    w = mkwo(env, "WO-LATE", setup=s, wip={"F1": (10, 10, 0, 0, 0)})        # F1 finished, nothing planned yet
+    env.db.commit()
+    wb = _sheet(excel.export_setup(env.db, "S-LATE", env.ppc)[0])
+    ws = wb["PLAN"]
+    r = _row(ws, "WO-LATE")
+    ws.cell(r, _col(ws, "F1 Start")).value = d(2)
+    ws.cell(r, _col(ws, "F1 End")).value = d(4)
+    out = excel.check_upload(env.db, _save(wb), "late.xlsx", env.ppc, "S-LATE")
+    env.db.commit()
+    assert out["counts"]["error"] == 0
+    assert any(x["wo_number"] == "WO-LATE" and x["stage"] == "F1" and x["result"] == "WARNING" and "recorded late" in x["message"] for x in out["rows"])
+    excel.apply_import(env.db, out["id"], env.ppc)
+    env.db.commit()
+    env.db.expire_all()
+    f1 = env.db.query(WORoute).filter(WORoute.work_order_id == w.id, WORoute.stage == "F1").one()
+    assert (f1.planned_start, f1.planned_end) == (d(2), d(4))

@@ -405,12 +405,12 @@ class SetupPlanningService:
             new = (ns if ns is not None else old[0], ne if ne is not None else old[1])
             if new == old:
                 continue
-            if states.get(key) == delay.DONE:
-                issues.append({"stage": r.stage, "level": "ERROR", "message": f"{r.stage} is already finished; its dates cannot change."})
-                continue
             if new[0] and new[1] and new[0] > new[1]:
                 issues.append({"stage": r.stage, "level": "ERROR", "message": f"{r.stage}: the start date is after the end date."})
                 continue
+            if states.get(key) == delay.DONE:
+                # PPC often fills the plan after the gate has run: allowed, but flagged as recorded late.
+                issues.append({"stage": r.stage, "level": "WARNING", "message": f"{r.stage} is already finished; these dates are recorded late."})
             merged[key] = new
             changed_keys.add(key)
         for stage in clears or []:
@@ -421,7 +421,7 @@ class SetupPlanningService:
             elif key in {normalize_stage(s) for s in changes}:
                 issues.append({"stage": r.stage, "level": "ERROR", "message": f"{r.stage} cannot be both changed and cleared."})
             elif (r.planned_start or r.planned_end) and states.get(key) == delay.DONE:
-                issues.append({"stage": r.stage, "level": "ERROR", "message": f"{r.stage} is already finished; its dates cannot change."})
+                issues.append({"stage": r.stage, "level": "ERROR", "message": f"{r.stage} is already finished; its dates cannot be cleared."})
             elif r.planned_start or r.planned_end:
                 merged[key] = (None, None)
                 changed_keys.add(key)
