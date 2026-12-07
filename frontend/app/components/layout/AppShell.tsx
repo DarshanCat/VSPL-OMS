@@ -156,6 +156,13 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ["admin", "qa", "planner", "ceo"],
       },
       {
+        name: "Part Tracker",
+        href: "/tracking/part",
+        icon: <Search className="h-4 w-4 text-sky-600" />,
+        badge: "Where is it?",
+        roles: ["admin", "ceo", "planner", "sales", "production_manager", "f1_manager", "f2_manager", "f3_manager", "sp_manager", "fi_manager", "packing_manager", "dispatch_manager"],
+      },
+      {
         name: "WO Tracking & Timeline",
         href: "/production/tracking",
         icon: <Route className="h-4 w-4 text-purple-500" />,

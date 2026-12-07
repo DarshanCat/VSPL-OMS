@@ -181,3 +181,13 @@ SALES_DASHBOARD_ROLES = (UserRole.ADMIN, UserRole.SALES)
 INVOICE_ISSUE_ROLES = (UserRole.ADMIN, UserRole.ACCOUNTS, UserRole.SALES, UserRole.DISPATCH) + DISPATCH_STAGE_ROLES
 INVOICE_CANCEL_ROLES = (UserRole.ADMIN, UserRole.ACCOUNTS)
 INVOICE_VIEW_ROLES = INVOICE_ISSUE_ROLES + (UserRole.CEO, UserRole.SCM, UserRole.PLANNER)
+
+# Part Tracker (read-only, "where is this part?" search by internal part number).
+# Visible ONLY to Planner, Sales and the Managers (Production Manager, every stage Manager incl. Dispatch
+# Manager). Admin (and CEO, who holds Admin rights) keep access as the super-user. Everyone else -- stage
+# Supervisors, Store, QA, Accounts, SCM, Dispatch, Engineering, Data Analyst -- neither sees it nor can call it.
+PART_TRACKER_VIEW_ROLES = (
+    UserRole.ADMIN, UserRole.CEO, UserRole.PLANNER, UserRole.SALES, UserRole.PRODUCTION_MANAGER,
+) + PRODUCTION_STAGE_MANAGERS + (UserRole.DISPATCH_MANAGER,)
+# Editing a work order (stage plan / WO edit screen): matches the "Edit Work Order" menu entry.
+WO_EDIT_ROLES = (UserRole.ADMIN, UserRole.PLANNER)

@@ -49,7 +49,7 @@ const SUPERVISOR_HREFS: Partial<Record<StageKey, string[]>> = {
 // Manager: every stage F1 -> Dispatch, plus own-stage plan dates.
 const MANAGER_HREFS = [
   "/dashboard", "/my-work", "/production/entry", "/production/move", "/production/vendor", "/quality/mrb",
-  "/production/tracking", "/production/wip", "/production/history", "/packing", "/bsr", "/dispatch",
+  "/production/tracking", "/tracking/part", "/production/wip", "/production/history", "/packing", "/bsr", "/dispatch",
   "/planning/stage-plan", "/training/work-instructions",
 ];
 
@@ -86,7 +86,7 @@ export function resolveWorkspace(roles: (string | null | undefined)[]): Workspac
       label: "Sales",
       home: "/orders/list",
       hrefs: [
-        "/packing", "/bsr", "/dispatch",
+        "/packing", "/bsr", "/dispatch", "/tracking/part",
         "/masters/customers", "/masters/parts", "/masters/pos", "/masters/schedules",
         "/orders/intake", "/orders/list", "/quality/nc",
       ],

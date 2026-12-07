@@ -3228,3 +3228,36 @@ export async function saHistory(entity?: string, recordId?: string): Promise<SAC
   const { data } = await api.get("/api/v1/superadmin/history", { params: { entity, record_id: recordId } });
   return data;
 }
+
+// Part Tracker (read-only): every open OAR / WO of a part with where the pieces are and the commitment.
+export interface PartTrackerRow {
+  key: string; wo_id: string | null; wo_number: string | null; wo_status: string | null;
+  oar_id: string; oar_number: string | null; oar_numbers: string[];
+  customer_code: string | null; customer_name: string | null; customer_po: string | null;
+  part_number: string | null; customer_part_number: string | null;
+  order_qty: number; wo_qty: number; current_stage: string | null;
+  primary_location: { stage: string; kind: string; qty: number; vendor?: string | null } | null;
+  where: { stage: string; kind: string; qty: number; vendor?: string; dc_number?: string }[];
+  vendor_trips: { vendor: string; dc_number: string; stage: string; qty: number; return_stage: string | null; status: string; sent_at: string | null }[];
+  planned_vendor_trips: { vendor: string | null; stage: string; qty: number; status: string; dc_number: string | null; expected_return: string | null }[];
+  packing: { awaiting_packing: number; ready_to_dispatch: number; packed_total: number };
+  dispatched_qty: number; remaining_qty: number; rejected_qty: number;
+  delivery_date: string | null; commitment_date: string | null; revised_commitment_date: string | null;
+  effective_date: string | null; effective_date_source: string | null;
+  days_left: number | null; health: "OVERDUE" | "DUE_SOON" | "ON_TRACK" | "NO_DATE" | "DONE";
+  classification: string | null; is_replacement: boolean; released: boolean; route: string[];
+  timeline: { stage: string; sequence: number; target_qty: number | null; ok_qty: number; rejected_qty: number;
+    in_process: number; on_hand: number; at_vendor: number; planned_start: string | null; planned_end: string | null;
+    state: "DONE" | "CURRENT" | "PENDING" }[];
+}
+export interface PartTrackerResult {
+  query: string;
+  parts: { id: string; part_number: string; description: string | null; grade: string | null }[];
+  rows: PartTrackerRow[];
+  summary: Record<string, number>;
+  permissions: { move: boolean; vendor: boolean; packing: boolean; dispatch: boolean; edit_wo: boolean };
+}
+export async function trackPart(q: string, includeClosed = false): Promise<PartTrackerResult> {
+  const { data } = await api.get("/api/v1/tracking/part", { params: { q, include_closed: includeClosed } });
+  return data;
+}
