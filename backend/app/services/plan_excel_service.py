@@ -101,6 +101,8 @@ def _build_workbook(rows: List[Dict], gate_cols: List[str], meta_setup: str, tit
                 cell.fill = EDIT if normalize_stage(gate_name) in by_key else NA
             if name == "Commitment Date" or name.endswith(" Start") or name.endswith(" End"):
                 cell.number_format = "DD-MMM-YYYY"
+            elif name in ("Setup No", "WO No", "OAR", "PO No"):
+                cell.number_format = "@"          # text: stops Excel turning "DECEMBER 1" into a date
     widths = {"Setup No": 14, "WO No": 14, "OAR": 14, "PO No": 16, "Part No": 16, "Part Name": 26, "Qty": 8,
               "Commitment Date": 16, "Route": 28, "Plan Status": 34, "Heat Numbers": 22}
     for i, name in enumerate(header, start=1):
@@ -235,9 +237,18 @@ def check_upload(db: Session, content: bytes, file_name: str, user: Optional[Use
     if setup_number_hint and setup_number_hint.strip().upper() != sn.upper():
         raise _bad(f"This sheet is for setup {sn}, not {setup_number_hint.strip()}.")
     multi = sn == MULTI
+    # A single-setup sheet uploaded from the Setups list (no setup chosen) follows each work order to the setup it
+    # is really in now: the sheet's own label can be stale (work orders moved since the download) or reused as a template.
+    lenient = (not multi) and not setup_number_hint
     if multi and setup_number_hint:
         raise _bad("This sheet covers several setups. Upload it from the Setups list, not from one setup.")
-    setup = None if multi else find_setup(db, sn)
+    try:
+        setup = None if multi else find_setup(db, sn)
+    except HTTPException:
+        if not lenient:
+            raise
+        setup = None   # the sheet's label matches no setup at all; every work order is placed by where it really is
+        multi = True
     setup_cache: Dict = {}
 
     def setup_of(wo):
@@ -316,14 +327,25 @@ def check_upload(db: Session, content: bytes, file_name: str, user: Optional[Use
                 # Released and open but in no setup: the sheet is how it joins this one (done on Apply, audited).
                 add(row_no, wo.wo_number, "SETUP", "WARNING",
                     f"Not in any setup yet. It will be added to {setup.setup_number} when you apply.")
+            elif wo.setup_id != setup.id and lenient:
+                other = setup_of(wo)
+                if other is None or other.status == "CLOSED":
+                    add(row_no, wo.wo_number, None, "ERROR", f"Setup {other.setup_number if other else '?'} is closed.")
+                    continue
+                add(row_no, wo.wo_number, "NOTE", "WARNING",
+                    f"The sheet says {setup.setup_number}, but this work order is in {other.setup_number}. "
+                    f"Its dates will be applied there.")
+                expected = other.setup_number
             elif wo.setup_id != setup.id:
                 other = setup_of(wo)
                 add(row_no, wo.wo_number, None, "ERROR",
                     f"This work order is not in this setup: it is in setup {other.setup_number if other else '?'} now. "
                     f"Moving a work order between setups is a separate action.")
                 continue
-            expected = setup.setup_number
-        if row_setup is not None and str(row_setup).strip().upper() not in ("", expected.upper()):
+            if wo.setup_id is None or wo.setup_id == setup.id:
+                expected = setup.setup_number
+        # a Setup No cell that Excel turned into a date (e.g. "DECEMBER 1" -> 1-Dec) is unreadable, not wrong: ignore it
+        if not lenient and isinstance(row_setup, str) and row_setup.strip().upper() not in ("", expected.upper()):
             add(row_no, wo.wo_number, None, "ERROR", f"The row says setup {str(row_setup).strip()}, but this work order is in {expected}.")
             continue
 
@@ -466,7 +488,7 @@ def apply_import(db: Session, import_id: str, user: Optional[User], overwrite_st
             skipped += 1
             skipped_list.append({"wo_number": wo_no, "message": "Plan changed after the sheet was downloaded (not overwritten)."})
             continue
-        gate_rows = [r for r in rs if r.stage not in ("PLAN", "HEATS", "SETUP") and (r.new_start != r.old_start or r.new_end != r.old_end)]
+        gate_rows = [r for r in rs if r.stage not in ("PLAN", "HEATS", "SETUP", "NOTE") and (r.new_start != r.old_start or r.new_end != r.old_end)]
         heat_row = next((r for r in rs if r.stage == "HEATS"), None)
         join_row = next((r for r in rs if r.stage == "SETUP"), None)
         if not gate_rows and not heat_row and not join_row:
@@ -488,7 +510,7 @@ def apply_import(db: Session, import_id: str, user: Optional[User], overwrite_st
                 skipped_list.append({"wo_number": wo_no, "message": "No longer unassigned, or closed."})
             continue
         wo_setup = setup if setup is not None else (db.query(PlanningSetup).filter(PlanningSetup.id == wo.setup_id).first() if wo is not None and wo.setup_id else None)
-        if wo is None or not _is_active(wo) or wo_setup is None or (setup is not None and wo.setup_id != setup.id):
+        if wo is None or not _is_active(wo) or wo_setup is None:
             skipped += 1
             skipped_list.append({"wo_number": wo_no, "message": "No longer in this setup, or closed."})
             continue

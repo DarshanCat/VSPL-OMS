@@ -443,7 +443,7 @@ def test_checks_errors_for_every_bad_row_and_blank_means_no_change(env):
     ws.append(["S-X", "WO-NOPE"])                                   # unknown work order
     ws.append(["S-X", "WO-F", None, None, None, None, None, None, None, None, None, d(3), d(4)])   # other setup's WO
     ws.append(["S-X", "WO-A"])                                      # duplicate
-    out = excel.check_upload(env.db, _save(wb), "bad.xlsx", env.ppc)
+    out = excel.check_upload(env.db, _save(wb), "bad.xlsx", env.ppc, "S-X")
     msgs = {(r["wo_number"], r["stage"]): r["message"] for r in out["rows"] if r["result"] == "ERROR"}
     assert "not a readable date" in msgs[("WO-A", "F2")]
     assert "not a gate" in msgs[("WO-B", "F1")]
@@ -780,7 +780,7 @@ def test_sheet_adds_unassigned_work_orders_to_the_setup_on_apply(env):
     ws = wb["PLAN"]
     ws.append(["S-X", "WO-LOOSE", None, None, None, None, None, None, None, None, None, d(3), d(4)])
     ws.append(["S-X", "WO-ELSE"])
-    out = excel.check_upload(env.db, _save(wb), "loose.xlsx", env.ppc)
+    out = excel.check_upload(env.db, _save(wb), "loose.xlsx", env.ppc, "S-X")
     env.db.commit()
     rows = {(r["wo_number"], r["result"]): r["message"] for r in out["rows"]}
     assert "will be added to S-X" in rows[("WO-LOOSE", "WARNING")]
@@ -836,3 +836,43 @@ def test_dates_can_still_be_uploaded_after_production_has_started(env):
     env.db.expire_all()
     f1 = env.db.query(WORoute).filter(WORoute.work_order_id == run.id, WORoute.stage == "F1").one()
     assert f1.planned_end == d(20)
+
+
+def test_stale_label_and_excel_mangled_setup_column_follow_the_work_orders(env):
+    """The reported case: the sheet says setup S-X (hidden label) and its Setup No cells were turned into dates by
+    Excel, but the work orders now sit in S-Y. Uploaded from the Setups list the dates must land in S-Y."""
+    sx = mksetup(env, "S-X")
+    sy = mksetup(env, "S-Y")
+    a = mkwo(env, "WO-MOVED-A", setup=sx, planned=full_plan(1), commitment=d(60))
+    b = mkwo(env, "WO-MOVED-B", setup=sx, planned=full_plan(1), commitment=d(60))
+    env.db.commit()
+    content, _ = excel.export_setup(env.db, "S-X", env.ppc)           # downloaded while they were in S-X
+    SP.move_work_order(env.db, "WO-MOVED-A", "S-Y", "moved", env.ppc)  # ... then moved to S-Y
+    SP.move_work_order(env.db, "WO-MOVED-B", "S-Y", "moved", env.ppc)
+    env.db.commit()
+    wb = _sheet(content)
+    ws = wb["PLAN"]
+    for name in ("WO-MOVED-A", "WO-MOVED-B"):
+        r = _row(ws, name)
+        ws.cell(r, _col(ws, "Setup No")).value = datetime(2005, 12, 1)   # what Excel did to "DECEMBER 1"
+        ws.cell(r, _col(ws, "F2 End")).value = d(40)
+    data = _save(wb)
+    out = excel.check_upload(env.db, data, "stale.xlsx", env.ppc)         # from the Setups list: no setup chosen
+    env.db.commit()
+    assert out["counts"]["error"] == 0
+    assert any("is in S-Y" in (r["message"] or "") for r in out["rows"])
+    excel.apply_import(env.db, out["id"], env.ppc)
+    env.db.commit()
+    env.db.expire_all()
+    for w in (a, b):
+        assert env.db.query(WORoute).filter(WORoute.work_order_id == w.id, WORoute.stage == "F2").one().planned_end == d(40)
+        assert env.db.query(WorkOrder).filter(WorkOrder.id == w.id).one().setup_id == sy.id    # nothing was moved
+    # uploaded from inside S-X, the same sheet is still refused (strict)
+    strict = excel.check_upload(env.db, data, "stale.xlsx", env.ppc, "S-X")
+    assert strict["counts"]["error"] == 2
+
+
+def test_exported_setup_and_wo_columns_are_text_so_excel_keeps_them(env):
+    s, a, b = _setup_with_two(env)
+    ws = _sheet(excel.export_setup(env.db, "S-X", env.ppc)[0])["PLAN"]
+    assert ws.cell(2, _col(ws, "Setup No")).number_format == "@" and ws.cell(2, _col(ws, "WO No")).number_format == "@"
