@@ -14,7 +14,7 @@ from app.core.security_headers import SecurityHeadersMiddleware
 from app.api.v1 import (
     auth, oms, production, work_orders, packing,
     dispatch, operations, dashboard, reports, ai, admin, analytics, rejection,
-    conversion_mapping, superadmin, users, migration, masters, po_matching, roles, continuous_casting,
+    conversion_mapping, superadmin, superadmin_wo, users, migration, masters, po_matching, roles, continuous_casting,
     mrb, vendor, bsr_stock, planning, activity_log, accounts, subcontract, setup_planning, sales_report, dc_link, mms_link, rejection_stock, mms_conversion, sales_invoices, tracking
 )
 from app.services.seed_service import seed_database_if_empty
@@ -96,6 +96,7 @@ app.add_middleware(
 # Register All API Routers
 app.include_router(auth.router)
 app.include_router(superadmin.router)
+app.include_router(superadmin_wo.router)
 app.include_router(oms.router)
 app.include_router(production.router)
 app.include_router(work_orders.router)

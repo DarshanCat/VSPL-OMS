@@ -1,0 +1,313 @@
+"""Super admin Work Order control: change a work order's quantity, or move it forward / backward to any stage.
+
+Same guarantees as the Data Editor (one transaction, locked rows, version check, preview, audit + correction log, read-back):
+  * the whole work order is placed at one stage: every earlier stage is marked complete, that stage holds the pieces
+    waiting to be worked, every later stage is cleared. Rejections already recorded at earlier stages are kept and
+    the piece counts are derived from them, so the chain stays exact;
+  * "BSR (ready for dispatch)" packs everything and puts it in BSR; moving back from Packing/BSR removes the packing
+    record (only if nothing was dispatched);
+  * after the change the stage balances are recalculated and CHECKED; if they do not come out exactly as intended
+    the change is refused and nothing is saved.
+Not handled here (refused with a clear reason, use the Data Editor instead): merged work orders, work orders with
+pieces currently at a vendor, anything with dispatched pieces when moving back before Packing/BSR.
+"""
+import hashlib
+import json
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.models.audit import AuditLog
+from app.models.data_correction import DataCorrection
+from app.models.dispatch import Dispatch
+from app.models.packing import PackingRecord, PackingTransaction
+from app.models.production_movement import ProductionMovement, StageWIP
+from app.models.user import User
+from app.models.vendor import VendorDispatch
+from app.models.work_order import WORoute, WorkOrder, WOStatus, WorkOrderOARAllocation
+from app.services.oms_integration_service import OMSIntegrationService
+
+PACKING_NAMES = ("PACKING", "BSR", "PACKING / BSR", "PACKING/BSR")
+BSR_READY = "BSR_READY"
+OPEN_TRIP = ("AT_VENDOR", "PARTIALLY_RECEIVED")
+
+
+def _bad(detail: str, code: int = status.HTTP_422_UNPROCESSABLE_ENTITY) -> HTTPException:
+    return HTTPException(status_code=code, detail=detail)
+
+
+def _wo(db: Session, wo_number: str, lock: bool = False) -> WorkOrder:
+    q = db.query(WorkOrder).filter(WorkOrder.wo_number == (wo_number or "").strip())
+    wo = (q.with_for_update() if lock else q).first()
+    if wo is None:
+        raise _bad(f"Work Order '{wo_number}' not found.", status.HTTP_404_NOT_FOUND)
+    return wo
+
+
+def _routes(db: Session, wo: WorkOrder) -> List[WORoute]:
+    return db.query(WORoute).filter(WORoute.work_order_id == wo.id).order_by(WORoute.sequence).all()
+
+
+def _is_packing(stage: str) -> bool:
+    return (stage or "").upper() in PACKING_NAMES
+
+
+def _wip(db: Session, wo: WorkOrder, stage: str, lock: bool = False) -> StageWIP:
+    q = db.query(StageWIP).filter(StageWIP.work_order_id == wo.id, StageWIP.stage == stage)
+    w = (q.with_for_update() if lock else q).first()
+    if w is None:
+        w = StageWIP(work_order_id=wo.id, stage=stage, ent_qty=0, ok_qty=0, inproc_qty=0, onhand_qty=0,
+                     rejected_qty=0, available_wip=0, received_qty=0)
+        db.add(w)
+        db.flush()
+    return w
+
+
+def state(db: Session, wo_number: str) -> Dict[str, Any]:
+    wo = _wo(db, wo_number)
+    routes = _routes(db, wo)
+    stages = []
+    for r in routes:
+        w = db.query(StageWIP).filter(StageWIP.work_order_id == wo.id, StageWIP.stage == r.stage).first()
+        stages.append({"stage": r.stage, "target": r.stage_target_qty,
+                       "ent": w.ent_qty if w else 0, "ok": w.ok_qty if w else 0, "inproc": w.inproc_qty if w else 0,
+                       "onhand": w.onhand_qty if w else 0, "rejected": w.rejected_qty if w else 0})
+    pr = db.query(PackingRecord).filter(PackingRecord.work_order_id == wo.id).first()
+    disp = db.query(Dispatch).filter(Dispatch.work_order_id == wo.id).all()
+    trips = db.query(VendorDispatch).filter(VendorDispatch.work_order_id == wo.id, VendorDispatch.status != "CANCELLED").all()
+    merged = db.query(WorkOrderOARAllocation).filter(WorkOrderOARAllocation.work_order_id == wo.id).count() > 1
+    out = {
+        "wo_number": wo.wo_number,
+        "status": wo.status.value if hasattr(wo.status, "value") else str(wo.status),
+        "current_stage": wo.current_stage,
+        "quantity": wo.physical_wo_qty,
+        "oar_number": wo.order.oar_number if wo.order else None,
+        "part_number": wo.order.part.part_number if (wo.order and wo.order.part) else None,
+        "stages": stages,
+        "packing": None if pr is None else {"packed": pr.packed_qty, "pending": pr.pending_qty, "ready": pr.ready_for_dispatch_qty,
+                                            "dispatched": pr.dispatched_qty, "status": pr.status},
+        "dispatched_qty": sum(d.dispatched_qty or 0 for d in disp),
+        "vendor_trips": [{"dc": t.dc_number, "status": t.status, "sent": t.dispatched_qty, "received": t.received_qty} for t in trips],
+        "merged": merged,
+        "targets": [r.stage for r in routes if r.stage.upper() != "DISPATCH"] + [BSR_READY],
+    }
+    out["version"] = hashlib.sha256(json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:20]
+    return out
+
+
+def _check_allowed(db: Session, wo: WorkOrder, st: Dict[str, Any]) -> None:
+    if st["merged"]:
+        raise _bad("This is a merged work order (several OARs). Change it in the Data Editor instead.")
+    if st["status"] in ("closed",):
+        raise _bad("This work order is closed.")
+    for t in st["vendor_trips"]:
+        if t["status"] in OPEN_TRIP:
+            raise _bad(f"Pieces are currently at a vendor (DC {t['dc']}). Receive or cancel that trip first.")
+
+
+# ---------------------------------------------------------------------------------------------------- operations
+def _set_quantity(db: Session, wo: WorkOrder, new_qty: int, notes: List[str]) -> None:
+    routes = _routes(db, wo)
+    if new_qty < 1:
+        raise _bad("Quantity must be at least 1.")
+    wips = {r.stage: _wip(db, wo, r.stage, lock=True) for r in routes}
+    first = routes[0].stage
+    advanced = max([w.ok_qty + w.rejected_qty for w in wips.values()] + [0])
+    if new_qty < advanced:
+        raise _bad(f"{advanced} pieces are already recorded as made or rejected, so the quantity cannot go below {advanced}. "
+                   f"Move the work order back first, or use the Data Editor.")
+    old = wo.physical_wo_qty
+    wo.physical_wo_qty = new_qty
+    diff = new_qty - old
+    if diff > 0:
+        wo.excess_qty = (wo.excess_qty or 0) + diff
+        wo.shortfall = "No" if (wo.shortfall_qty or 0) - diff <= 0 else wo.shortfall
+        wo.shortfall_qty = max(0, (wo.shortfall_qty or 0) - diff)
+    else:
+        wo.shortfall = "YES"
+        wo.shortfall_qty = (wo.shortfall_qty or 0) - diff
+        wo.shortfall_reason = wo.shortfall_reason or "Quantity reduced by super admin"
+    for r in routes:
+        r.stage_target_qty = new_qty
+    wips[first].ent_qty = new_qty
+    notes.append(f"Work order quantity {old} -> {new_qty}; every stage target set to {new_qty}; {first} entered quantity set to {new_qty}")
+
+
+def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str]) -> Dict[str, Any]:
+    routes = _routes(db, wo)
+    names = [r.stage for r in routes]
+    pk = next((i for i, s in enumerate(names) if _is_packing(s)), None)
+    bsr = target == BSR_READY
+    if bsr:
+        if pk is None:
+            raise _bad("This work order's route has no Packing / BSR stage.")
+        t = pk
+    else:
+        if target not in names:
+            raise _bad(f"'{target}' is not on this work order's route ({' > '.join(names)}).")
+        t = names.index(target)
+    if names[t].upper() == "DISPATCH":
+        raise _bad("A work order cannot be placed at Dispatch; use BSR (ready for dispatch) and dispatch from the Dispatch Center.")
+    pr = db.query(PackingRecord).filter(PackingRecord.work_order_id == wo.id).with_for_update().first()
+    dispatched = db.query(Dispatch).filter(Dispatch.work_order_id == wo.id).count()
+    qty_total = wo.physical_wo_qty
+    wips = {s: _wip(db, wo, s, lock=True) for s in names}
+
+    # derive piece counts backwards from the target stage so earlier rejections stay and the chain is exact
+    rej = {s: wips[s].rejected_qty or 0 for s in names}
+    q = [0] * len(names)
+    good = qty_total - sum(rej[s] for s in names[:t])
+    if good < 0:
+        raise _bad("Rejections recorded before this stage are more than the work order quantity.")
+    q[t] = good
+    for i in range(t - 1, -1, -1):
+        q[i] = q[i + 1] + rej[names[i]]
+    # q[i] = pieces entering stage i ; stage i passes q[i] - rej[i] = q[i+1]
+    later_rej = [s for s in names[t:] if rej[s] > 0]
+    if later_rej:
+        notes.append("Rejection counts recorded at this and later stages (" + ", ".join(f"{s}: {rej[s]}" for s in later_rej) +
+                     ") are cleared; their Quality tickets stay in MRB")
+
+    if pr is not None and (pr.dispatched_qty or 0) > 0:
+        raise _bad(f"{pr.dispatched_qty} pieces were already dispatched from this work order; use the Data Editor to adjust it.")
+    if dispatched:
+        raise _bad("Dispatch records exist for this work order; use the Data Editor to adjust it.")
+
+    before = {s: (wips[s].ent_qty, wips[s].ok_qty, wips[s].rejected_qty) for s in names}
+    for i, s in enumerate(names):
+        w = wips[s]
+        if i < t:
+            w.ent_qty, w.ok_qty, w.rejected_qty = q[i], q[i + 1], rej[s]
+        elif i == t:
+            w.ent_qty, w.ok_qty, w.rejected_qty = good, 0, 0
+        else:
+            w.ent_qty = w.ok_qty = w.rejected_qty = 0
+        w.received_qty = w.ent_qty
+        w.moved_out_qty = 0
+    changed = [s for s in names if before[s] != (wips[s].ent_qty, wips[s].ok_qty, wips[s].rejected_qty)]
+    if changed:
+        notes.append("Stage counters (entered, ok, rejected): " + "; ".join(
+            f"{s} {before[s]} -> ({wips[s].ent_qty}, {wips[s].ok_qty}, {wips[s].rejected_qty})" for s in changed))
+
+    # packing record: rebuilt when the work order is at/after Packing, removed when it moves back before it
+    if pr is not None:
+        db.delete(pr)
+        db.flush()
+        notes.append("Existing packing record removed" if t < pk else "Packing record rebuilt")
+        pr = None
+    if t == pk and good > 0:
+        pr = PackingRecord(work_order_id=wo.id, fi_approved_qty=good, available_for_packing=good, received_qty=good,
+                           packed_qty=0, pending_qty=good, ready_for_dispatch_qty=0, dispatched_qty=0, status="In-Packing")
+        db.add(pr)
+        db.flush()
+    if bsr and pr is not None:
+        from app.services.packing_service import _get_next_packing_unit_code
+        pr.packed_qty, pr.pending_qty, pr.ready_for_dispatch_qty, pr.status = good, 0, good, "Ready-for-Dispatch"
+        pw = wips[names[pk]]
+        pw.ok_qty, pw.onhand_qty = good, good
+        db.add(PackingTransaction(work_order_id=wo.id, packing_unit_code=_get_next_packing_unit_code(db), packed_quantity=good,
+                                  box_count=0, remarks="Super admin: placed in BSR", created_by=actor.id))
+        notes.append(f"{good} pieces packed and ready for dispatch in BSR")
+    # work order status
+    if bsr:
+        wo.status = WOStatus.READY
+    elif t == 0:
+        wo.status = WOStatus.RELEASED
+    else:
+        wo.status = WOStatus.IN_PRODUCTION
+    # one ledger row for the move
+    prev = wo.current_stage or names[0]
+    db.add(ProductionMovement(
+        movement_id=_next_movement_id(db), source_type="SYSTEM", work_order_id=wo.id,
+        part_id=wo.order.part_id if wo.order else None, from_stage=prev, to_stage=(names[pk] if bsr else target),
+        quantity_moved=good, rejected_quantity=0, production_type="IN_HOUSE", operator_name=actor.full_name or actor.email,
+        movement_date=str(datetime.now().date()), movement_time=datetime.now().strftime("%H:%M:%S"), heat_number=wo.heat_number,
+        remarks=f"Super admin: work order placed {'in BSR (ready for dispatch)' if bsr else 'at ' + target}", created_by=actor.id))
+    return {"names": names, "t": t, "good": good, "bsr": bsr}
+
+
+def _next_movement_id(db: Session) -> str:
+    from app.services.production_service import _get_next_movement_id
+    return _get_next_movement_id(db)
+
+
+def _verify(db: Session, wo: WorkOrder, plan: Dict[str, Any]) -> None:
+    """After recalculation the balances must be exactly what was intended, or the change is refused."""
+    names, t, good = plan["names"], plan["t"], plan["good"]
+    problems = []
+    for i, s in enumerate(names):
+        w = db.query(StageWIP).filter(StageWIP.work_order_id == wo.id, StageWIP.stage == s).first()
+        inproc, onhand = (w.inproc_qty if w else 0), (w.onhand_qty if w else 0)
+        if i < t and (inproc or onhand):
+            problems.append(f"{s} would still hold {inproc + onhand} pieces")
+        if i > t and (inproc or onhand):
+            problems.append(f"{s} would hold {inproc + onhand} pieces")
+        if i == t and (inproc + onhand) != good:
+            problems.append(f"{s} would hold {inproc + onhand} instead of {good}")
+    if problems:
+        raise _bad("The recalculated balances do not match what was asked, so nothing was saved: " + "; ".join(problems) +
+                   ". (Usually caused by vendor trips on this work order; fix those first or use the Data Editor.)", status.HTTP_409_CONFLICT)
+
+
+def apply(db: Session, wo_number: str, action: str, reason: str, expected_version: str, actor: User,
+          new_qty: Optional[int] = None, target: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise _bad("A reason is required (at least 3 characters).")
+    if action not in ("set_quantity", "place"):
+        raise _bad("Unknown action.")
+    try:
+        wo = _wo(db, wo_number, lock=True)
+        before = state(db, wo_number)
+        if before["version"] != expected_version:
+            raise _bad("This work order changed after you opened it. Reload it and try again.", status.HTTP_409_CONFLICT)
+        _check_allowed(db, wo, before)
+        notes: List[str] = []
+        plan = None
+        if action == "set_quantity":
+            if new_qty is None or int(new_qty) == wo.physical_wo_qty:
+                raise _bad("Enter a new quantity different from the current one.")
+            _set_quantity(db, wo, int(new_qty), notes)
+        else:
+            if not target:
+                raise _bad("Choose the stage to place the work order at.")
+            plan = _place(db, wo, target, actor, notes)
+        db.flush()
+        OMSIntegrationService.recompute_work_order(db, wo)
+        db.flush()
+        if plan is not None:
+            _verify(db, wo, plan)
+        db.expire(wo)
+        after = state(db, wo_number)
+        changes = {k: {"from": before[k], "to": after[k]} for k in ("status", "current_stage", "quantity") if before[k] != after[k]}
+        for b, a in zip(before["stages"], after["stages"]):
+            for f in ("ent", "ok", "inproc", "onhand", "rejected"):
+                if b[f] != a[f]:
+                    changes[f"{b['stage']}.{f}"] = {"from": b[f], "to": a[f]}
+        if (before["packing"] or {}) != (after["packing"] or {}):
+            changes["packing"] = {"from": before["packing"], "to": after["packing"]}
+        if not changes:
+            raise _bad("Nothing would change.")
+        db.add(DataCorrection(entity="work_order_control", record_id=wo.wo_number, actor_id=actor.id, actor_name=actor.full_name or actor.email,
+                              reason=reason, changes=json.dumps(changes, default=str), cascades=json.dumps(notes),
+                              version_before=before["version"], version_after=after["version"]))
+        db.add(AuditLog(user_id=actor.id, user_name=actor.full_name or actor.email, action="SUPERADMIN_WO_CONTROL", entity="WorkOrder",
+                        entity_id=wo.wo_number, old_value=f"{before['status']} at {before['current_stage']}, qty {before['quantity']}",
+                        new_value=f"{after['status']} at {after['current_stage']}, qty {after['quantity']}",
+                        details=f"{action} {target or new_qty}: {reason}"[:900]))
+        db.flush()
+        if dry_run:
+            db.rollback()
+            return {"applied": False, "wo_number": wo_number, "changes": changes, "notes": notes, "after": after}
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+    db.expire_all()
+    saved = state(db, wo_number)
+    return {"applied": True, "wo_number": wo_number, "changes": changes, "notes": notes, "after": saved}

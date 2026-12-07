@@ -391,6 +391,14 @@ const NAV_GROUPS: NavGroup[] = [
         badge: "Standup",
       },
       {
+        name: "Work Order Control (Super Admin)",
+        href: "/admin/work-orders",
+        icon: <ShieldCheck className="h-4 w-4 text-indigo-500" />,
+        roles: ["admin"],
+        exactRoles: true,
+        superAdminOnly: true,
+      },
+      {
         name: "Data Editor (Super Admin)",
         href: "/admin/data-editor",
         icon: <ShieldCheck className="h-4 w-4 text-indigo-500" />,
