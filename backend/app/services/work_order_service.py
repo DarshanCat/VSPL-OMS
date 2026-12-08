@@ -896,7 +896,7 @@ class WorkOrderService:
             is_at_vendor=is_at_vendor,
             active_vendor_name=active_vendor_name,
             active_vendor_dc=active_vendor_dc,
-            active_vendor_dc_id=active_vendor_dc_id,
+            active_vendor_dc_url=active_vendor_dc_url,
             active_vendor_qty=active_vendor_qty,
             active_vendor_stage=active_vendor_stage
         )
