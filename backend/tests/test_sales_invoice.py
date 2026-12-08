@@ -309,6 +309,7 @@ def test_draft_picks_up_company_hsn_and_gst_filled_in_after_it_was_created(env):
     assert data["lines"][0]["hsn_code"] == "7325" and data["lines"][0]["gst_rate"] == 18.0
     assert data["tax_mode"] == "INTRA" and data["cgst_total"] == 900.0 and data["sgst_total"] == 900.0 and data["grand_total"] == 11800.0
     assert data["issues"] == []
+    assert data["lines"][0]["customer_po"] == wo.order.customer_po and data["lines"][0]["oar_number"] == wo.order.oar_number         and data["lines"][0]["wo_number"] == wo.wo_number                                  # every line names its PO, OAR and WO
     pdf = render_invoice_pdf({**data, "seller_pan": "AAAAA0000A", "bank_details": "Bank X\nA/c 123", "terms": "Subject to Bangalore jurisdiction"})
     assert pdf.startswith(b"%PDF")
     S.issue(env.db, str(draft.id), env.admin)

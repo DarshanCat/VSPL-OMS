@@ -312,11 +312,11 @@ function InvoiceModal({ invoice, canIssue, canCancel, onClose, onChanged, onDele
 
         <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-x-auto">
           <table className="w-full">
-            <thead><tr className="text-left text-[10px] uppercase text-zinc-500"><th className="p-2">WO</th><th className="p-2">Part</th><th className="p-2">HSN</th><th className="p-2 text-right">Qty</th><th className="p-2 text-right">Rate</th><th className="p-2 text-right">GST %</th><th className="p-2 text-right">Amount</th></tr></thead>
+            <thead><tr className="text-left text-[10px] uppercase text-zinc-500"><th className="p-2">PO / OAR / WO</th><th className="p-2">Part</th><th className="p-2">HSN</th><th className="p-2 text-right">Qty</th><th className="p-2 text-right">Rate</th><th className="p-2 text-right">GST %</th><th className="p-2 text-right">Amount</th></tr></thead>
             <tbody>
               {invoice.lines.map((l) => (
                 <tr key={l.line_no} className="border-t border-zinc-100 dark:border-zinc-800">
-                  <td className="p-2 font-mono">{l.wo_number}</td><td className="p-2">{l.part_number}</td><td className="p-2">{l.hsn_code || "—"}</td>
+                  <td className="p-2 font-mono text-[11px] leading-tight"><div>PO: {l.customer_po || "—"}</div><div>OAR: {l.oar_number || "—"}</div><div>WO: {l.wo_number}</div></td><td className="p-2">{l.part_number}</td><td className="p-2">{l.hsn_code || "—"}</td>
                   <td className="p-2 text-right">{l.qty}</td><td className="p-2 text-right">{inr(l.rate)}</td><td className="p-2 text-right">{l.gst_rate ?? "—"}</td><td className="p-2 text-right font-semibold">{inr(l.amount)}</td>
                 </tr>
               ))}

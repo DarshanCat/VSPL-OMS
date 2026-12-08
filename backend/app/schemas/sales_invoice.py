@@ -53,6 +53,7 @@ class InvoiceLineOut(BaseModel):
     work_order_id: str
     wo_number: Optional[str] = None
     oar_number: Optional[str] = None
+    customer_po: Optional[str] = None        # the customer PO this line was raised against (via the work order's OAR)
     part_number: Optional[str] = None
     customer_part_number: Optional[str] = None
     description: Optional[str] = None

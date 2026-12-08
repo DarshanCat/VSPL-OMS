@@ -196,6 +196,16 @@ def _refresh_line_tax(db: Session, inv: SalesInvoice) -> None:
             l.hsn_code, l.gst_rate = part.hsn_code, part.gst_rate
 
 
+def _line_po(inv: SalesInvoice, line: SalesInvoiceLine) -> Optional[str]:
+    """Customer PO of the OAR the line's work order belongs to (so every line says which PO, OAR and WO it is for)."""
+    from sqlalchemy.orm import object_session
+    db = object_session(inv)
+    if db is None:
+        return None
+    wo = db.query(WorkOrder).filter(WorkOrder.id == line.work_order_id).first()
+    return wo.order.customer_po if wo is not None and wo.order is not None else None
+
+
 def _by_code_or_id(db: Session, model, code_col, key: str):
     """Masters are addressed by their code (CUST-1, BRZ-SLV-400) or their id."""
     row = db.query(model).filter(code_col == key).first()
@@ -347,7 +357,7 @@ class SalesInvoiceService:
             "round_off": float(inv.round_off or 0), "grand_total": float(inv.grand_total or 0),
             "amount_in_words": amount_in_words(inv.grand_total or 0), "tax_mode": inv.tax_mode,
             "lines": [{"line_no": l.line_no, "work_order_id": str(l.work_order_id), "wo_number": l.wo_number,
-                       "oar_number": l.oar_number, "part_number": l.part_number, "customer_part_number": l.customer_part_number,
+                       "oar_number": l.oar_number, "customer_po": _line_po(inv, l), "part_number": l.part_number, "customer_part_number": l.customer_part_number,
                        "description": l.description, "hsn_code": l.hsn_code, "qty": l.qty, "unit": l.unit,
                        "rate": float(l.rate or 0), "amount": float(l.amount or 0), "gst_rate": l.gst_rate} for l in inv.lines],
             "issues": _issues(inv) if inv.status == DRAFT else [],

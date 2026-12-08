@@ -120,7 +120,8 @@ def render_invoice_pdf(inv: Dict) -> bytes:
             desc += f"<br/>{_esc(l['description'])}"
         if l.get("customer_part_number"):
             desc += f"<br/>Cust part: {_esc(l['customer_part_number'])}"
-        desc += f"<br/><font size=7 color='#4b5563'>WO {_esc(l['wo_number'] or '-')} / {_esc(l['oar_number'] or '-')}</font>"
+        desc += (f"<br/><font size=7><b>PO:</b> {_esc(l.get('customer_po') or '-')} &nbsp;|&nbsp; <b>OAR:</b> {_esc(l['oar_number'] or '-')}"
+                 f" &nbsp;|&nbsp; <b>WO:</b> {_esc(l['wo_number'] or '-')}</font>")
         unit = l.get("unit") or unit
         total_qty += int(l.get("qty") or 0)
         rows.append([_p(l["line_no"], _C), Paragraph(desc, _N), _p(l.get("hsn_code") or "-", _C), _p(_rate(l.get("gst_rate")), _C),

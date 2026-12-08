@@ -3059,6 +3059,7 @@ export interface SalesInvoiceLine {
   work_order_id: string;
   wo_number?: string | null;
   oar_number?: string | null;
+  customer_po?: string | null;
   part_number?: string | null;
   customer_part_number?: string | null;
   description?: string | null;
