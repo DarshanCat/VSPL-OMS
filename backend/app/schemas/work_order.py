@@ -241,6 +241,10 @@ class OARListItem(BaseModel):
     part_id: Optional[str] = None
     oar_fulfilled: int = 0
     oar_shortfall: int = 0
+    # Dispatch progress of the whole OAR: pieces dispatched (plus any filled from stock) and what is still to go.
+    dispatched_qty: int = 0
+    to_dispatch_qty: int = 0
+    dispatch_state: str = "OPEN"   # OPEN | PARTIAL | CLOSED | REJECTED
     status: str
     delivery_date: Optional[date] = None
     commitment_date: Optional[date] = None

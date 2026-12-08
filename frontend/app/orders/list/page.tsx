@@ -82,6 +82,7 @@ export default function OarWoListPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [classificationFilter, setClassificationFilter] = useState<"ALL" | "Production" | "NPD">("ALL");
+  const [stateFilter, setStateFilter] = useState<"" | "OPEN" | "PARTIAL" | "CLOSED">("");
   const [exportingExcel, setExportingExcel] = useState(false);
   const [oars, setOars] = useState<OARListItem[]>([]);
 
@@ -95,6 +96,8 @@ export default function OarWoListPage() {
     } else if (classificationFilter === "Production") {
       list = list.filter((o) => o.classification?.toUpperCase() !== "NPD");
     }
+    if (stateFilter === "OPEN") list = list.filter((o) => o.dispatch_state === "OPEN" || o.dispatch_state === "PARTIAL");
+    else if (stateFilter) list = list.filter((o) => o.dispatch_state === stateFilter);
     const q = search.trim().toLowerCase();
     if (q) {
       list = list.filter((o) => {
@@ -116,7 +119,7 @@ export default function OarWoListPage() {
       });
     }
     return list;
-  }, [oars, classificationFilter, search]);
+  }, [oars, classificationFilter, search, stateFilter]);
 
   const productionCount = useMemo(() => oars.filter((o) => o.classification?.toUpperCase() !== "NPD").length, [oars]);
   const npdCount = useMemo(() => oars.filter((o) => o.classification?.toUpperCase() === "NPD").length, [oars]);
@@ -457,6 +460,17 @@ export default function OarWoListPage() {
             <option value="hold">Hold</option>
             <option value="reject">Reject</option>
           </select>
+          <select
+            value={stateFilter}
+            onChange={(e) => setStateFilter(e.target.value as any)}
+            aria-label="Dispatch state"
+            className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-zinc-900 dark:text-zinc-100 font-semibold focus:outline-none"
+          >
+            <option value="">Open and closed</option>
+            <option value="OPEN">Not closed (open + partly dispatched)</option>
+            <option value="PARTIAL">Partly dispatched</option>
+            <option value="CLOSED">Closed (fully dispatched)</option>
+          </select>
           <button
             type="submit"
             className="rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-500 transition-colors cursor-pointer flex items-center gap-1.5"
@@ -493,6 +507,9 @@ export default function OarWoListPage() {
                   <th className="py-2.5 px-3 text-right">OAR Qty</th>
                   <th className="py-2.5 px-3 text-right">Fulfilled</th>
                   <th className="py-2.5 px-3 text-right">Shortfall</th>
+                  <th className="py-2.5 px-3 text-right text-emerald-600">Dispatched</th>
+                  <th className="py-2.5 px-3 text-right text-amber-600">To dispatch</th>
+                  <th className="py-2.5 px-3 text-center">OAR state</th>
                   <th className="py-2.5 px-3 text-center">WOs (Orig / Patch)</th>
                   <th className="py-2.5 px-3 text-right">Total Produced</th>
                   <th className="py-2.5 px-3 text-right">Total Rejected</th>
@@ -602,6 +619,19 @@ export default function OarWoListPage() {
                           {oar.oar_shortfall}
                         </span>
                       </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-emerald-600">{oar.dispatched_qty ?? 0}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold">
+                        <span className={(oar.to_dispatch_qty ?? 0) === 0 ? "text-emerald-600" : "text-amber-600"}>{oar.to_dispatch_qty ?? 0}</span>
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <span className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                          oar.dispatch_state === "CLOSED" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                          : oar.dispatch_state === "PARTIAL" ? "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+                          : oar.dispatch_state === "REJECTED" ? "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                          : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"}`}>
+                          {oar.dispatch_state === "CLOSED" ? "CLOSED" : oar.dispatch_state === "PARTIAL" ? "PARTLY DISPATCHED" : oar.dispatch_state === "REJECTED" ? "REJECTED" : "OPEN"}
+                        </span>
+                      </td>
                       <td className="py-3 px-3 text-center font-mono font-semibold text-zinc-700 dark:text-zinc-300">
                         <span className="font-bold">{oar.num_wos}</span>
                         <span className="text-[10px] text-zinc-400 ml-1">
@@ -648,7 +678,7 @@ export default function OarWoListPage() {
 
                     {expanded[rowKey] && (
                       <tr>
-                        <td colSpan={13} className="bg-zinc-50/90 dark:bg-zinc-950/80 p-0 border-y-2 border-indigo-200/80 dark:border-indigo-900/60 shadow-inner">
+                        <td colSpan={16} className="bg-zinc-50/90 dark:bg-zinc-950/80 p-0 border-y-2 border-indigo-200/80 dark:border-indigo-900/60 shadow-inner">
                           <div className="p-4 pb-6 space-y-4">
                             {/* OAR Genealogy Metric Cards */}
                             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -952,7 +982,7 @@ export default function OarWoListPage() {
 
                 {displayedOars.length === 0 && !loading && (
                   <tr>
-                    <td colSpan={11} className="py-10 text-center text-zinc-400">
+                    <td colSpan={14} className="py-10 text-center text-zinc-400">
                       <div className="flex flex-col items-center gap-2">
                         <FileSpreadsheet className="h-8 w-8 text-zinc-300 dark:text-zinc-700" />
                         <span>No OARs match your search.</span>

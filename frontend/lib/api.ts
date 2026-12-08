@@ -1221,6 +1221,9 @@ export interface OARListItem {
   total_rejected: number;
   oar_fulfilled: number;
   oar_shortfall: number;
+  dispatched_qty?: number;
+  to_dispatch_qty?: number;
+  dispatch_state?: "OPEN" | "PARTIAL" | "CLOSED" | "REJECTED" | string;
   status: string;
   delivery_date?: string | null;
   commitment_date?: string | null;

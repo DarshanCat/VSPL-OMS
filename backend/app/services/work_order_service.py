@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.models.work_order import WorkOrder, WORoute, WOStatus, WorkOrderOARAllocation
 from app.models.production_movement import ProductionMovement, StageWIP
 from app.models.production import ProductionUpdate
-from app.models.order import Order, Customer, Part
+from app.models.order import Order, Customer, Part, OrderStatus
 from app.models.master_data import POMaster, POLine
 from app.models.packing import PackingRecord
 from app.models.dispatch import Dispatch
@@ -1400,6 +1400,17 @@ class WorkOrderService:
         allocated_total += fulfilled_from_stock
         oar_fulfilled = sum(w.final_good_contribution for w in wo_summaries) + fulfilled_from_stock
         oar_shortfall = max(order.po_qty - oar_fulfilled, 0)
+        # Dispatch progress: pieces shipped on the work orders plus pieces given from stock count as delivered.
+        oar_dispatched_total = sum(w.dispatched_qty or 0 for w in wo_summaries) + fulfilled_from_stock
+        oar_to_dispatch = max((order.po_qty or 0) - oar_dispatched_total, 0)
+        if order.status == OrderStatus.REJECT:
+            dispatch_state = "REJECTED"
+        elif (order.po_qty or 0) > 0 and oar_to_dispatch == 0:
+            dispatch_state = "CLOSED"
+        elif oar_dispatched_total > 0:
+            dispatch_state = "PARTIAL"
+        else:
+            dispatch_state = "OPEN"
 
         po_cov_status = compute_po_coverage_status(order)
         src_type = order.source_type if getattr(order, "source_type", None) else ("schedule" if (order and "SCH" in (order.customer_po or "").upper()) else "po")
@@ -1453,6 +1464,9 @@ class WorkOrderService:
             total_rejected=tot_rejected,
             oar_fulfilled=oar_fulfilled,
             oar_shortfall=oar_shortfall,
+            dispatched_qty=min(oar_dispatched_total, order.po_qty or 0) if dispatch_state != "REJECTED" else oar_dispatched_total,
+            to_dispatch_qty=oar_to_dispatch,
+            dispatch_state=dispatch_state,
             status=order.status.value,
             delivery_date=order.delivery_date,
             commitment_date=order.commitment_date,
