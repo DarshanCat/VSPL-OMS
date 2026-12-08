@@ -1,7 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  BarList, Card, Column, DataTable, dmy, EditPriceButton, ErrorBanner, inrCompact, inrFull, Kpi, Loading, MonthChart, PeriodTable,
+  BarList, Card, Column, CustomerPicker, CustomerStrip, DataTable, dmy, EditPriceButton, ErrorBanner, inrCompact, inrFull, Kpi, Loading, MonthChart, PeriodTable,
   PriceEditDialog, PriceEditRow, ReportHeader, ShareBar,
 } from "@/app/components/sales/SalesUi";
 import { downloadScheduleStatusExcel, getScheduleStatus, ScheduleStatus, ScheduleStatusItem } from "@/lib/api";
@@ -26,6 +26,7 @@ export function ScheduleStatusPanel() {
   const [downloading, setDownloading] = useState(false);
   const [editRow, setEditRow] = useState<PriceEditRow | null>(null);
   const [notice, setNotice] = useState("");
+  const [customer, setCustomer] = useState("");   // "" = every customer
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,14 +59,15 @@ export function ScheduleStatusPanel() {
 
   const items = useMemo(() => {
     if (!data) return [];
-    if (!bucket) return data.items;
-    if (bucket === "__overdue") return data.items.filter((i) => !!i.date && i.date < data.as_of);
-    if (bucket === "__awaiting") return data.items.filter((i) => i.status === "awaiting_po");
-    if (bucket === "__noprice") return data.items.filter((i) => !i.has_price);
-    if (bucket === "__oar_done") return data.items.filter((i) => i.oar_qty > 0);
-    if (bucket === "__oar_not_done") return data.items.filter((i) => i.not_oar_qty > 0);
-    return data.items.filter((i) => i.bucket === bucket);
-  }, [data, bucket]);
+    const all = customer ? data.items.filter((i) => i.customer === customer) : data.items;
+    if (!bucket) return all;
+    if (bucket === "__overdue") return all.filter((i) => !!i.date && i.date < data.as_of);
+    if (bucket === "__awaiting") return all.filter((i) => i.status === "awaiting_po");
+    if (bucket === "__noprice") return all.filter((i) => !i.has_price);
+    if (bucket === "__oar_done") return all.filter((i) => i.oar_qty > 0);
+    if (bucket === "__oar_not_done") return all.filter((i) => i.not_oar_qty > 0);
+    return all.filter((i) => i.bucket === bucket);
+  }, [data, bucket, customer]);
   const bucketLabel =
     bucket === "__overdue" ? "Overdue schedules" : bucket === "__awaiting" ? "Awaiting PO" : bucket === "__noprice" ? "Schedules without price"
       : bucket === "__oar_done" ? "Schedules with an OAR" : bucket === "__oar_not_done" ? "Schedules with pieces not yet in an OAR"
@@ -126,6 +128,14 @@ export function ScheduleStatusPanel() {
           onRefresh={load}
           onDownload={download}
         />
+        <div className="no-print flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2">
+          <span className="text-xs font-bold text-zinc-600 dark:text-zinc-300">Customer</span>
+          <CustomerPicker customers={data?.customers || []} value={customer} onChange={setCustomer} countLabel="schedules" />
+          <span className="text-[11px] text-zinc-500">{customer ? "The Open schedules table below shows only this customer." : "Search a customer to see how many pieces are allocated to them."}</span>
+        </div>
+        {customer && (data?.customers || []).find((c) => c.customer === customer) && (
+          <CustomerStrip countLabel="schedules" c={(data?.customers || []).find((c) => c.customer === customer)!} />
+        )}
         <ErrorBanner message={error} onClose={() => setError("")} />
         {notice && (
           <div className="no-print flex items-start justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/40 p-3 text-xs font-semibold text-emerald-800 dark:text-emerald-300">

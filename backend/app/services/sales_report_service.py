@@ -198,10 +198,13 @@ def build_report(db: Session, include: Optional[List[str]] = None, today: Option
     # every customer with open orders (for the picker), before the one-customer filter
     cust_totals: Dict[str, Dict] = {}
     for it in items:
-        c = cust_totals.setdefault(it["customer"], {"customer": it["customer"], "count": 0, "value": 0.0, "qty": 0})
+        c = cust_totals.setdefault(it["customer"], {"customer": it["customer"], "count": 0, "value": 0.0, "qty": 0,
+                                                    "allocated_qty": 0, "unallocated_qty": 0})
         c["count"] += 1
         c["value"] += it["value"]
         c["qty"] += it["pending_qty"]
+        # allocated = pieces already in an accepted order (OAR); the rest still has no OAR
+        c["allocated_qty" if it["source"] == "OAR" else "unallocated_qty"] += it["pending_qty"]
     if customer:
         want = customer.strip().lower()
         items = [it for it in items if (it["customer"] or "").strip().lower() == want]
@@ -493,9 +496,13 @@ def build_schedule_report(db: Session, today: Optional[date] = None) -> Dict:
         a["count"] += 1
         a["value"] += it["value"]
         a["qty"] += it["qty"]
-        c = by_customer.setdefault(it["customer"], {"customer": it["customer"], "count": 0, "value": 0.0})
+        c = by_customer.setdefault(it["customer"], {"customer": it["customer"], "count": 0, "value": 0.0, "qty": 0,
+                                                    "allocated_qty": 0, "unallocated_qty": 0})
         c["count"] += 1
         c["value"] += it["value"]
+        c["qty"] += it["qty"]
+        c["allocated_qty"] += it["oar_qty"]
+        c["unallocated_qty"] += it["not_oar_qty"]
     rows = [agg[b["key"]] for b in bks] + ([agg["NODATE"]] if agg["NODATE"]["count"] else [])
     for r in rows:
         r["value"] = round(r["value"], 2)
@@ -516,6 +523,7 @@ def build_schedule_report(db: Session, today: Optional[date] = None) -> Dict:
         "status_split": [{"status": k, **{**v, "value": round(v["value"], 2)}} for k, v in status_split.items()],
         "top_customers": [{**c, "value": round(c["value"], 2)} for c in sorted(by_customer.values(), key=lambda c: -c["value"])[:5]],
         "no_price_count": sum(1 for i in items if not i["has_price"]),
+        "customers": [{**c, "value": round(c["value"], 2)} for c in sorted(by_customer.values(), key=lambda c: (c["customer"] or "").lower())],
         "items": [{**i, "date": i["date"].isoformat() if i["date"] else None} for i in sorted(items, key=lambda x: (x["date"] or date.max, x["schedule"]))],
     }
 

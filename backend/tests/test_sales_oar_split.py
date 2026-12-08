@@ -79,3 +79,19 @@ def test_excel_downloads_carry_the_oar_columns(env):
         header = [c.value for c in detail[1]]
         for h in heads:
             assert h in header, (h, header)
+
+
+def test_customer_list_carries_allocated_pieces(env):
+    _po(env, "PO-A", 100, 50.0, date(2026, 12, 5))
+    _order(env, "PO-A", 60, date(2026, 12, 10))                            # 60 allocated (in an OAR), 40 not
+    rep = svc.build_report(env.db, today=TODAY)
+    c = rep["customers"][0]
+    assert c["allocated_qty"] == 60 and c["unallocated_qty"] == 40 and c["qty"] == 100
+
+    s1 = _sched(env, "SCH-9", 50)
+    o = _order(env, "PO-S", 20, date(2026, 12, 10))
+    o.schedule_id = s1.id
+    env.db.commit()
+    srep = svc.build_schedule_report(env.db, today=TODAY)
+    sc = srep["customers"][0]
+    assert sc["allocated_qty"] == 20 and sc["unallocated_qty"] == 30 and sc["qty"] == 50

@@ -2800,6 +2800,11 @@ export interface SalesStatusItem {
   date: string | null;
   bucket: string;
 }
+export interface CustomerTotal {
+  customer: string; count: number; value: number; qty: number;
+  allocated_qty: number;     // pieces already in an accepted order (OAR)
+  unallocated_qty: number;   // pieces with no OAR yet
+}
 export interface SalesOrderStatus {
   as_of: string;
   buckets: SalesStatusBucket[];
@@ -2810,7 +2815,7 @@ export interface SalesOrderStatus {
   overdue: { count: number; value: number };
   no_price_count: number;
   customer?: string | null;                       // the one customer the report is limited to
-  customers?: { customer: string; count: number; value: number; qty: number }[];   // every customer with open orders
+  customers?: CustomerTotal[];   // every customer with open orders
   items: SalesStatusItem[];
 }
 
@@ -2908,6 +2913,7 @@ export interface ScheduleStatus {
   oar: { done: OarQty; not_done: OarQty };
   status_split: { status: string; label: string; count: number; value: number }[];
   top_customers: { customer: string; count: number; value: number }[];
+  customers?: CustomerTotal[];
   no_price_count: number;
   items: ScheduleStatusItem[];
 }

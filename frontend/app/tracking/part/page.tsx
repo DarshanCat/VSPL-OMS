@@ -134,7 +134,7 @@ function Inner() {
   const s = data?.summary;
   const multiPart = (data?.parts.length ?? 0) > 1;
   const filtersActive = Object.values(f).some(Boolean);
-  const colCount = multiPart ? 12 : 11;
+  const colCount = multiPart ? 13 : 12;
   const clearFilters = () => { setF({ oar: "", wo: "", cust: "", po: "", stage: "", health: "" }); };
 
   const th = (label: string, k?: string, cls = "", filter?: React.ReactNode) => (
@@ -240,6 +240,7 @@ function Inner() {
                     </select>
                   ))}
                   {th("Where the pieces are")}
+                  {th("Commitment date", "commitment_date")}
                   {th("Due date", "effective_date")}
                   {th("Remain", "remaining_qty", "text-right")}
                 </tr>
@@ -269,6 +270,14 @@ function Inner() {
                             <span key={j} className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[11.5px] ${KIND_CHIP[w.kind]}`}>{whereLabel(w)}: <b>{num(w.qty)}</b></span>
                           ))}
                         </div>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        {r.commitment_date || r.revised_commitment_date ? (
+                          <>
+                            <div className={r.revised_commitment_date ? `${MUTED} line-through` : "font-semibold"}>{fmtDate(r.commitment_date)}</div>
+                            {r.revised_commitment_date && <div className="font-semibold text-amber-700 dark:text-amber-300" title="Revised commitment date">{fmtDate(r.revised_commitment_date)} <span className="text-[10px]">REV</span></div>}
+                          </>
+                        ) : <span className={MUTED} title="No commitment date set">Not set</span>}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2">
                         <div className="flex items-center gap-1">

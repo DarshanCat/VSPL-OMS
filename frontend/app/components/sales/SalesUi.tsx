@@ -538,3 +538,92 @@ export function PriceEditDialog({ row, onClose, onSaved }: { row: PriceEditRow; 
     </div>
   );
 }
+
+
+// ---------------------------------------------------------------- customer picker
+type PickerCustomer = { customer: string; count: number; qty: number; allocated_qty: number; unallocated_qty: number; value: number };
+
+/** Type-to-search customer picker. value "" means every customer. */
+export function CustomerPicker({ customers, value, onChange, countLabel = "orders" }: {
+  customers: PickerCustomer[];
+  value: string;
+  onChange: (customer: string) => void;
+  countLabel?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const ref = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
+  const list = useMemo(() => {
+    const n = q.trim().toLowerCase();
+    return n ? customers.filter((c) => (c.customer || "").toLowerCase().includes(n)) : customers;
+  }, [customers, q]);
+  const pick = (c: string) => { onChange(c); setOpen(false); setQ(""); };
+  return (
+    <div ref={ref} className="relative min-w-[16rem]">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+        <input
+          value={open ? q : value}
+          onFocus={() => { setOpen(true); setQ(""); }}
+          onChange={(e) => { setQ(e.target.value); setOpen(true); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && list.length === 1) pick(list[0].customer); if (e.key === "Escape") setOpen(false); }}
+          placeholder={value || "Search customer… (all customers)"}
+          aria-label="Search customer"
+          className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 py-1.5 pl-8 pr-8 text-xs font-semibold text-zinc-800 dark:text-zinc-100 outline-none focus:border-blue-500 placeholder:font-semibold placeholder:text-zinc-500"
+        />
+        {value && (
+          <button type="button" aria-label="Show every customer" onClick={() => pick("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      {open && (
+        <ul className="absolute z-30 mt-1 max-h-72 w-full min-w-[22rem] overflow-auto rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-1 shadow-xl">
+          <li>
+            <button type="button" onClick={() => pick("")} className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-xs font-bold hover:bg-zinc-50 dark:hover:bg-zinc-800 ${!value ? "text-blue-600" : "text-zinc-700 dark:text-zinc-200"}`}>
+              All customers <span className="text-zinc-500">{customers.length}</span>
+            </button>
+          </li>
+          {list.map((c) => (
+            <li key={c.customer}>
+              <button type="button" onClick={() => pick(c.customer)} className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 ${c.customer === value ? "bg-blue-50 dark:bg-blue-950/40" : ""}`}>
+                <span className="truncate font-semibold text-zinc-800 dark:text-zinc-100">{c.customer || "—"}</span>
+                <span className="shrink-0 tabular-nums text-[11px] text-zinc-500">{c.count} {countLabel} · {c.allocated_qty.toLocaleString("en-IN")} allocated</span>
+              </button>
+            </li>
+          ))}
+          {!list.length && <li className="px-3 py-3 text-center text-xs text-zinc-400">No customer matches “{q}”.</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** What one customer has: orders, pieces, and how many pieces are allocated (already in an OAR). */
+export function CustomerStrip({ c, countLabel = "orders" }: { c: PickerCustomer; countLabel?: string }) {
+  const pct = c.qty ? Math.round((c.allocated_qty / c.qty) * 100) : 0;
+  const cell = (label: string, value: React.ReactNode, tone = "") => (
+    <div className="min-w-[7rem]">
+      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">{label}</div>
+      <div className={`text-base font-extrabold tabular-nums ${tone || "text-zinc-900 dark:text-zinc-50"}`}>{value}</div>
+    </div>
+  );
+  return (
+    <div className="flex flex-wrap items-end gap-x-8 gap-y-2 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30 px-4 py-3">
+      <div className="min-w-[10rem] flex-1">
+        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">Customer</div>
+        <div className="truncate text-sm font-extrabold text-zinc-900 dark:text-zinc-50">{c.customer}</div>
+      </div>
+      {cell(countLabel === "orders" ? "Open orders" : "Open schedules", c.count.toLocaleString("en-IN"))}
+      {cell("Pieces", c.qty.toLocaleString("en-IN"))}
+      {cell("Allocated (in OAR)", `${c.allocated_qty.toLocaleString("en-IN")} · ${pct}%`, "text-emerald-600 dark:text-emerald-400")}
+      {cell("Not allocated", c.unallocated_qty.toLocaleString("en-IN"), c.unallocated_qty ? "text-amber-600 dark:text-amber-400" : "")}
+      {cell("Value", inrCompact(c.value))}
+    </div>
+  );
+}

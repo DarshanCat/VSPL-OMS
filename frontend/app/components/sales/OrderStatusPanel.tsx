@@ -1,7 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  BarList, Card, Column, DataTable, EditPriceButton, ErrorBanner, inrCompact, inrFull, dmy, Kpi, Loading, MonthChart, PeriodTable,
+  BarList, Card, Column, CustomerPicker, CustomerStrip, DataTable, EditPriceButton, ErrorBanner, inrCompact, inrFull, dmy, Kpi, Loading, MonthChart, PeriodTable,
   PriceEditDialog, PriceEditRow, ReportHeader,
 } from "@/app/components/sales/SalesUi";
 import { downloadSalesByCustomerExcel, downloadSalesOrderStatusExcel, getSalesOrderStatus, SalesOrderStatus, SalesSource, SalesStatusItem } from "@/lib/api";
@@ -163,19 +163,8 @@ export function OrderStatusPanel() {
           onDownload={download}
         />
         <div className="no-print flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2">
-          <label htmlFor="sales-customer" className="text-xs font-bold text-zinc-600 dark:text-zinc-300">Customer</label>
-          <select
-            id="sales-customer"
-            value={customer}
-            onChange={(e) => { setCustomer(e.target.value); setBucket(null); }}
-            className="min-w-[14rem] rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 py-1.5 text-xs font-semibold"
-          >
-            <option value="">All customers</option>
-            {(data?.customers || []).map((c) => (
-              <option key={c.customer} value={c.customer}>{c.customer} ({c.count})</option>
-            ))}
-            {customer && !(data?.customers || []).some((c) => c.customer === customer) && <option value={customer}>{customer}</option>}
-          </select>
+          <span className="text-xs font-bold text-zinc-600 dark:text-zinc-300">Customer</span>
+          <CustomerPicker customers={data?.customers || []} value={customer} onChange={(c) => { setCustomer(c); setBucket(null); }} />
           <span className="text-[11px] text-zinc-500">
             {customer ? "The dashboard and the Excel download show only this customer." : "Pick a customer to see and download only their open orders."}
           </span>
@@ -188,6 +177,9 @@ export function OrderStatusPanel() {
             {allDownloading ? "Preparing…" : "Excel: every customer (one sheet each)"}
           </button>
         </div>
+        {customer && (data?.customers || []).find((c) => c.customer === customer) && (
+          <CustomerStrip c={(data?.customers || []).find((c) => c.customer === customer)!} />
+        )}
         <ErrorBanner message={error} onClose={() => setError("")} />
         {notice && (
           <div className="no-print flex items-start justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/40 p-3 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
