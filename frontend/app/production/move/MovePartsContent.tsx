@@ -953,7 +953,21 @@ export function MovePartsContent() {
                     </span>
                   </div>
                   <p className="text-xs text-purple-800/90 dark:text-purple-300/90 mt-1">
-                    Dispatched to vendor <strong>{woData.active_vendor_name}</strong> on Delivery Challan #<strong>{woData.active_vendor_dc}</strong> from stage <strong>{woData.active_vendor_stage || "F2"}</strong>.
+                    Dispatched to vendor <strong>{woData.active_vendor_name}</strong> on Delivery Challan #
+                    {woData.active_vendor_dc_url ? (
+                      <a
+                        href={woData.active_vendor_dc_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold underline text-purple-700 dark:text-purple-400"
+                        title="Open this DC in DC Software"
+                      >
+                        {woData.active_vendor_dc}
+                      </a>
+                    ) : (
+                      <strong>{woData.active_vendor_dc}</strong>
+                    )}{" "}
+                    from stage <strong>{woData.active_vendor_stage || "F2"}</strong>.
                   </p>
                   <p className="text-[11px] text-zinc-500 mt-1">
                     {availableAtOrigin <= 0 ? (

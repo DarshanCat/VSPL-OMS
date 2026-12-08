@@ -25,7 +25,8 @@ import {
   AlertCircle,
   Flame,
   Lock,
-  X
+  X,
+  ExternalLink
 } from "lucide-react";
 import { AppShell } from "@/app/components/layout/AppShell";
 import { Badge, getRAGVariant } from "@/app/components/ui/Badge";
@@ -901,9 +902,22 @@ export function ProductionEntryContent() {
                       <span className="text-xs font-black tracking-wider uppercase text-purple-950 dark:text-purple-200">
                         MATERIAL CURRENTLY AT VENDOR / SUBCONTRACTOR
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-200 dark:bg-purple-900/80 text-purple-900 dark:text-purple-200 border border-purple-300 dark:border-purple-700 font-mono">
-                        DC #{woData.active_vendor_dc || woData.vendor_dc || "N/A"}
-                      </span>
+                      {woData.active_vendor_dc_url ? (
+                        <a
+                          href={woData.active_vendor_dc_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-200 dark:bg-purple-900/80 text-purple-900 dark:text-purple-200 border border-purple-300 dark:border-purple-700 font-mono hover:bg-purple-300 dark:hover:bg-purple-800 transition inline-flex items-center gap-1"
+                          title="Open this DC in DC Software"
+                        >
+                          DC #{woData.active_vendor_dc || woData.vendor_dc || "N/A"}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      ) : (
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-200 dark:bg-purple-900/80 text-purple-900 dark:text-purple-200 border border-purple-300 dark:border-purple-700 font-mono">
+                          DC #{woData.active_vendor_dc || woData.vendor_dc || "N/A"}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-purple-800 dark:text-purple-300 mt-1">
                       <strong className="font-extrabold text-purple-950 dark:text-purple-100">
