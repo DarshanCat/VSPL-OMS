@@ -4,6 +4,7 @@ from typing import List, Optional
 from datetime import datetime, date
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import or_, cast, String, nullslast, func
+from app.core.config import settings
 from app.models.work_order import WorkOrder, WORoute, WOStatus, WorkOrderOARAllocation
 from app.models.production_movement import ProductionMovement, StageWIP
 from app.models.production import ProductionUpdate
@@ -710,6 +711,14 @@ class WorkOrderService:
         active_vendor_dc = v_dispatches[0].dc_number if is_at_vendor else None
         active_vendor_qty = sum(max(d.dispatched_qty - (d.received_qty or 0) - (d.scrap_qty or 0), 0) for d in v_dispatches) if is_at_vendor else None
         active_vendor_stage = v_dispatches[0].dispatch_stage if is_at_vendor else None
+        active_vendor_dc_url = None
+        if is_at_vendor:
+            from app.models.dc_intent import VendorDispatchIntent
+            _active_intent = db.query(VendorDispatchIntent).filter(
+                VendorDispatchIntent.trip_id == v_dispatches[0].id
+            ).first()
+            if _active_intent and _active_intent.dc_id and settings.DC_API_URL:
+                active_vendor_dc_url = f"{settings.DC_API_URL.rstrip('/')}/dcs/{_active_intent.dc_id}"
 
         movable_from_stage = None
         movable_to_stage = None
@@ -887,6 +896,7 @@ class WorkOrderService:
             is_at_vendor=is_at_vendor,
             active_vendor_name=active_vendor_name,
             active_vendor_dc=active_vendor_dc,
+            active_vendor_dc_id=active_vendor_dc_id,
             active_vendor_qty=active_vendor_qty,
             active_vendor_stage=active_vendor_stage
         )

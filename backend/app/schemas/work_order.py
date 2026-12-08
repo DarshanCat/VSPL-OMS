@@ -167,6 +167,9 @@ class WorkOrderTrackingDetail(BaseModel):
     is_at_vendor: Optional[bool] = False
     active_vendor_name: Optional[str] = None
     active_vendor_dc: Optional[str] = None
+    # Direct link to this DC's record in DC Software (from VendorDispatchIntent.dc_id + DC_API_URL),
+    # so the UI can open it straight from here. None for a legacy trip with no DC Software counterpart.
+    active_vendor_dc_url: Optional[str] = None
     active_vendor_qty: Optional[int] = 0
     active_vendor_stage: Optional[str] = None
 
