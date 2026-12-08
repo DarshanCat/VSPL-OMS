@@ -4,7 +4,7 @@ from datetime import date
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.api.deps import get_current_user, require_roles
-from app.core.roles import REJECTION_VALUE_REPORT_ROLES
+from app.core.roles import REJECTION_VALUE_REPORT_ROLES, DISPATCH_REPORT_ROLES
 from app.services.rejection_value_report_service import RejectionValueReportService
 from app.models.user import User
 from app.services.report_service import ReportService
@@ -146,4 +146,33 @@ def export_rejections_xlsx(
                            monthly=RejectionValueReportService.monthly_figures(db, rep)),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename=Rejection_Value_Report_{rep.from_date}_{rep.to_date}.xlsx"},
+    )
+
+
+@router.get("/dispatch-center")
+def dispatch_center_report(
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*DISPATCH_REPORT_ROLES)),
+):
+    """Dispatch Center dashboard: shipments, invoices and payments, customer returns and the ready queue for a date range."""
+    from app.services.dispatch_report_service import DispatchReportService
+    return DispatchReportService.build(db, from_date, to_date)
+
+
+@router.get("/export/dispatch-center-xlsx")
+def export_dispatch_center_xlsx(
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*DISPATCH_REPORT_ROLES)),
+):
+    from app.services.dispatch_report_service import DispatchReportService
+    from app.services.dispatch_report_xlsx import build_dispatch_xlsx
+    rep = DispatchReportService.build(db, from_date, to_date)
+    return Response(
+        content=build_dispatch_xlsx(rep, generated_by=getattr(user, "full_name", None) or getattr(user, "email", None)),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=Dispatch_Center_Report_{rep['from_date']}_{rep['to_date']}.xlsx"},
     )

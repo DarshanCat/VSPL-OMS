@@ -19,7 +19,8 @@ import {
   Plus,
   ExternalLink,
   DollarSign,
-  AlertCircle
+  AlertCircle,
+  BarChart3
 } from "lucide-react";
 import { AppShell } from "@/app/components/layout/AppShell";
 import { Badge, getRAGVariant } from "@/app/components/ui/Badge";
@@ -440,6 +441,14 @@ export default function DispatchPage() {
               <RotateCcw className="h-3.5 w-3.5 text-rose-600" />
               <span>Log Customer Return</span>
             </button>
+            <Link
+              href="/dispatch/reports"
+              className="flex items-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50 dark:bg-indigo-950/40 px-3.5 py-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors shadow-sm"
+              title="Daily and monthly dispatch, invoice, payment and return reports"
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              <span>Dashboard &amp; Reports</span>
+            </Link>
             <a
               href={`${API_BASE}/api/v1/reports/export/dispatch-csv`}
               download

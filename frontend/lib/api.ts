@@ -3285,3 +3285,23 @@ export async function saSearch(q: string): Promise<{ entity: string; more: boole
   const { data } = await api.get("/api/v1/superadmin/search", { params: { q } });
   return data;
 }
+
+// Dispatch Center dashboard / reports
+export interface DispatchReport {
+  from_date: string; to_date: string;
+  totals: Record<string, number>;
+  daily: { day: string; shipments: number; pieces: number; value: number }[];
+  monthly: { year: number; month: number; shipments: number; pieces: number; value: number }[];
+  shipments: { day: string; invoice_number: string; wo_number?: string | null; customer?: string | null; customer_po?: string | null; part_number?: string | null; qty: number; unit_price: number; value: number; payment_status: string; paid: number }[];
+  invoices: { invoice_number: string; day: string; customer?: string | null; work_orders: string; pieces: number; amount: number; paid: number; outstanding: number; status: string }[];
+  payments: { day: string; invoice_number: string; amount: number; mode?: string | null; reference?: string | null }[];
+  returns: { day: string; return_number: string; customer: string; invoice_number?: string | null; wo_number?: string | null; part_number: string; qty: number; value: number; reason: string; status: string }[];
+  ready: { wo_number: string; customer: string; customer_po: string; part_number: string; order_qty: number; ready: number; shipped: number; value: number }[];
+}
+export async function getDispatchReport(from: string, to: string): Promise<DispatchReport> {
+  const { data } = await api.get("/api/v1/reports/dispatch-center", { params: { from_date: from, to_date: to } });
+  return data;
+}
+export async function downloadDispatchReportXlsx(from: string, to: string): Promise<void> {
+  await downloadFile(`/api/v1/reports/export/dispatch-center-xlsx?from_date=${from}&to_date=${to}`, `Dispatch_Center_Report_${from}_${to}.xlsx`);
+}

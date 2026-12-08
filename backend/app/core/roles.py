@@ -191,3 +191,6 @@ PART_TRACKER_VIEW_ROLES = (
 ) + PRODUCTION_STAGE_MANAGERS + (UserRole.DISPATCH_MANAGER,)
 # Editing a work order (stage plan / WO edit screen): matches the "Edit Work Order" menu entry.
 WO_EDIT_ROLES = (UserRole.ADMIN, UserRole.PLANNER)
+
+# Dispatch Center dashboard / daily and monthly reports: everyone who can see invoices, plus the Production Manager
+DISPATCH_REPORT_ROLES = INVOICE_VIEW_ROLES + (UserRole.PRODUCTION_MANAGER,)
