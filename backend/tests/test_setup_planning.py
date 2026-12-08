@@ -26,7 +26,7 @@ from app.schemas.operations import WOReleaseCreate
 from app.services import plan_delay_service as delay
 from app.services import plan_excel_service as excel
 from app.services.operations_service import OperationsService
-from app.services.setup_planning_service import SetupPlanningService as SP
+from app.services.setup_planning_service import SetupPlanningService as SP, find_setup
 from app.services.work_queue_service import WorkQueueService
 
 T = date.today()
@@ -895,3 +895,32 @@ def test_finished_gate_accepts_late_dates_from_the_sheet_with_a_warning(env):
     env.db.expire_all()
     f1 = env.db.query(WORoute).filter(WORoute.work_order_id == w.id, WORoute.stage == "F1").one()
     assert (f1.planned_start, f1.planned_end) == (d(2), d(4))
+
+
+def test_setup_closes_by_itself_when_every_work_order_has_left_the_first_stage(env):
+    from app.services.oms_integration_service import OMSIntegrationService as OMS
+    s = mksetup(env, "S-AUTO")
+    a = mkwo(env, number="WO-A1", qty=10, setup=s, wip={"F1": (10, 0, 0, 0, 10)})
+    b = mkwo(env, number="WO-A2", qty=10, setup=s, wip={"F1": (10, 0, 0, 0, 10)})
+    for w in (a, b):
+        OMS.recompute_work_order(env.db, w)
+    env.db.commit()
+    assert w.current_stage == ROUTE[0] and find_setup(env.db, "S-AUTO").status == "OPEN"
+
+    # A finishes F1 and moves everything to F2: B is still at F1, so the setup stays open.
+    for sw in env.db.query(StageWIP).filter(StageWIP.work_order_id == a.id).all():
+        sw.ok_qty, sw.onhand_qty, sw.inproc_qty = 10, 0, 0
+    env.db.add(StageWIP(work_order_id=a.id, stage=ROUTE[1], ent_qty=10, ok_qty=0, rejected_qty=0, inproc_qty=0, onhand_qty=10, available_wip=10))
+    env.db.commit()
+    OMS.recompute_work_order(env.db, a)
+    env.db.commit()
+    assert a.current_stage == ROUTE[1] and find_setup(env.db, "S-AUTO").status == "OPEN"
+
+    # B follows: the last work order has left F1, the setup closes.
+    for sw in env.db.query(StageWIP).filter(StageWIP.work_order_id == b.id).all():
+        sw.ok_qty, sw.onhand_qty, sw.inproc_qty = 10, 0, 0
+    env.db.add(StageWIP(work_order_id=b.id, stage=ROUTE[1], ent_qty=10, ok_qty=0, rejected_qty=0, inproc_qty=0, onhand_qty=10, available_wip=10))
+    env.db.commit()
+    OMS.recompute_work_order(env.db, b)
+    env.db.commit()
+    assert find_setup(env.db, "S-AUTO").status == "CLOSED"

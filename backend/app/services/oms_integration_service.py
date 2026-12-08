@@ -329,7 +329,12 @@ class OMSIntegrationService:
             cur = "Completed"
         else:
             cur = furthest
+        _prev_stage = wo.current_stage
         wo.current_stage = cur
+        # The work order has just left its first stage: if that was the last one of its setup, the setup closes.
+        if wo.setup_id and _prev_stage == routes[0].stage and cur != routes[0].stage:
+            from app.services.setup_planning_service import close_setup_if_first_stage_done
+            close_setup_if_first_stage_done(db, wo.setup_id)
 
         # 3. Projected Final Good & Shortfall Calculation
         good = wo.physical_wo_qty

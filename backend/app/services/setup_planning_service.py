@@ -43,6 +43,29 @@ def _audit(db: Session, user: Optional[User], action: str, entity_id: str, old: 
     ))
 
 
+def close_setup_if_first_stage_done(db: Session, setup_id) -> bool:
+    """A setup is the F1 (first stage) plan of a production day. When every work order in it has moved on from its
+    first stage, the setup closes by itself. Closed setups are left alone; the planner can still reopen one."""
+    if not setup_id or not settings.SETUP_PLANNING_ENABLED:
+        return False
+    st = db.query(PlanningSetup).filter(PlanningSetup.id == setup_id).first()
+    if st is None or st.status == "CLOSED":
+        return False
+    wos = db.query(WorkOrder).filter(WorkOrder.setup_id == st.id).all()
+    if not wos:
+        return False
+    for w in wos:
+        if w.status in CLOSED_STATUSES or w.current_stage == "Completed":
+            continue
+        first = db.query(WORoute.stage).filter(WORoute.work_order_id == w.id).order_by(WORoute.sequence).first()
+        if first is None or not w.current_stage or w.current_stage == first[0]:
+            return False                                   # still at its first stage
+    st.status = "CLOSED"
+    _audit(db, None, "SETUP_AUTO_CLOSED", st.setup_number, "OPEN", "CLOSED",
+           f"All {len(wos)} work orders have moved on from their first stage.")
+    return True
+
+
 def _is_active(wo: WorkOrder) -> bool:
     return wo.status not in CLOSED_STATUSES and wo.current_stage != "Completed"
 

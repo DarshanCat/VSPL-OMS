@@ -102,6 +102,8 @@ export function ProductionEntryContent() {
   // SCM (Supply Chain Manager) only sends material to vendors here; in-house production is not theirs.
   const isScmOnly = !!currentUser && ((currentUser as any).roles?.length ? (currentUser as any).roles : [(currentUser as any).role]).every((r: string) => r === "scm");
   const [activeGate, setActiveGate] = useState<string>("ALL");
+  const [setupFilter, setSetupFilter] = useState<string>("");   // "" = every setup, "__none" = work orders in no setup
+
   const [isGateLocked, setIsGateLocked] = useState<boolean>(false);
 
   // Selected WO and Route Data
@@ -842,39 +844,62 @@ export function ProductionEntryContent() {
                 <RotateCcw className={`h-4 w-4 ${loading ? "animate-spin text-emerald-600" : ""}`} />
               </button>
 
-              {availableWOs.length > 0 && (
-                <select
-                  value={woData?.wo_number || ""}
-                  onChange={(e) => lookupWO(e.target.value)}
-                  className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-zinc-900 dark:text-zinc-100 font-mono font-bold focus:outline-none"
-                >
-                  {availableWOs
-                    .filter(
-                      (w) =>
-                        activeGate === "ALL" ||
-                        w.current_stage === activeGate ||
-                        (w.is_at_vendor &&
-                          (w.vendor_dispatch_stage === activeGate ||
-                            w.vendor_target_return_stage === activeGate))
-                    )
-                    .map((w) => {
-                      const isPacking = w.current_stage?.toUpperCase().includes("PACK") || w.current_stage?.toUpperCase().includes("BSR");
-                      const isDispatch = w.current_stage?.toUpperCase().includes("DISPATCH");
-                      return (
-                        <option key={w.wo_number} value={w.wo_number}>
-                          {w.wo_number} — {w.current_stage} ({w.customer_code})
-                          {w.is_at_vendor
-                            ? ` [VEND: ${w.vendor_name || "Vendor"}]`
-                            : isPacking
-                            ? " [IN PACKING]"
-                            : isDispatch
-                            ? " [READY TO SHIP]"
-                            : ""}
-                        </option>
-                      );
-                    })}
-                </select>
-              )}
+              {availableWOs.length > 0 && (() => {
+                const atGate = availableWOs.filter(
+                  (w) =>
+                    activeGate === "ALL" ||
+                    w.current_stage === activeGate ||
+                    (w.is_at_vendor && (w.vendor_dispatch_stage === activeGate || w.vendor_target_return_stage === activeGate))
+                );
+                const setups = new Map<string, { n: number; closed: boolean }>();
+                let noSetup = 0;
+                atGate.forEach((w) => {
+                  if (w.setup_number) {
+                    const e = setups.get(w.setup_number) || { n: 0, closed: w.setup_status === "CLOSED" };
+                    e.n += 1;
+                    setups.set(w.setup_number, e);
+                  } else noSetup += 1;
+                });
+                const shown = atGate.filter((w) => !setupFilter || (setupFilter === "__none" ? !w.setup_number : w.setup_number === setupFilter));
+                const sel = "rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-zinc-900 dark:text-zinc-100 font-mono font-bold focus:outline-none";
+                return (
+                  <>
+                    {setups.size > 0 && (
+                      <select
+                        value={setupFilter}
+                        onChange={(e) => setSetupFilter(e.target.value)}
+                        aria-label="Setup"
+                        title="Pick a setup to see only its work orders"
+                        className={sel}
+                      >
+                        <option value="">All setups ({atGate.length} WO)</option>
+                        {Array.from(setups.entries()).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([name, e]) => (
+                          <option key={name} value={name}>Setup {name} — {e.n} WO{e.closed ? " (closed)" : ""}</option>
+                        ))}
+                        {noSetup > 0 && <option value="__none">No setup ({noSetup} WO)</option>}
+                      </select>
+                    )}
+                    <select value={woData?.wo_number || ""} onChange={(e) => lookupWO(e.target.value)} className={sel}>
+                      {shown.map((w) => {
+                        const isPacking = w.current_stage?.toUpperCase().includes("PACK") || w.current_stage?.toUpperCase().includes("BSR");
+                        const isDispatch = w.current_stage?.toUpperCase().includes("DISPATCH");
+                        return (
+                          <option key={w.wo_number} value={w.wo_number}>
+                            {w.wo_number} — {w.current_stage} ({w.customer_code}){w.setup_number ? ` · Setup ${w.setup_number}` : ""}
+                            {w.is_at_vendor
+                              ? ` [VEND: ${w.vendor_name || "Vendor"}]`
+                              : isPacking
+                              ? " [IN PACKING]"
+                              : isDispatch
+                              ? " [READY TO SHIP]"
+                              : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </>
+                );
+              })()}
             </div>
           </div>
 

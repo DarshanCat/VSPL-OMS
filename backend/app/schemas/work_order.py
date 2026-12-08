@@ -66,6 +66,8 @@ class WorkOrderListItem(BaseModel):
     effective_commitment_date: Optional[date] = None
     commitment_date_revision_count: int = 0
     route_stages: Optional[List[str]] = None
+    setup_number: Optional[str] = None     # the setup (F1 plan) this work order is in
+    setup_status: Optional[str] = None     # OPEN / CLOSED
     is_at_vendor: bool = False
     vendor_name: Optional[str] = None
     vendor_dc: Optional[str] = None

@@ -487,6 +487,11 @@ class WorkOrderService:
                     (a.order.created_at if (a.order and a.order.created_at) else datetime.min),
                     str(a.order_id),
                 ))
+        _setups = {}
+        _sids = {w.setup_id for w in wos if getattr(w, "setup_id", None)}
+        if _sids:
+            from app.models.setup_planning import PlanningSetup
+            _setups = {ps.id: ps for ps in db.query(PlanningSetup).filter(PlanningSetup.id.in_(_sids)).all()}
         _cpn_by_order = {}
 
         # Batch lookup PO dates from POMaster
@@ -604,6 +609,8 @@ class WorkOrderService:
 
             results.append(WorkOrderListItem(
                 id=str(wo.id),
+                setup_number=(_setups[wo.setup_id].setup_number if wo.setup_id in _setups else None),
+                setup_status=(_setups[wo.setup_id].status if wo.setup_id in _setups else None),
                 wo_number=wo.wo_number,
                 oar_number=display_oar_number,
                 customer_code=order.customer.customer_code if (order and order.customer) else "N/A",

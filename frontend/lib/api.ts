@@ -375,6 +375,8 @@ export async function getDashboardStats() {
 // Work Orders & Tracking
 export interface WorkOrderListItem {
   id: string;
+  setup_number?: string | null;
+  setup_status?: string | null;
   wo_number: string;
   oar_number?: string | null;
   customer_code: string;
