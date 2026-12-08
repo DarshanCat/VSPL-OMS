@@ -363,6 +363,26 @@ class SalesInvoiceService:
         return inv
 
     @staticmethod
+    def refresh_draft(db: Session, inv: SalesInvoice) -> SalesInvoice:
+        """A draft shows the CURRENT company profile, customer details and part HSN/GST. Without this the draft keeps
+        the (often empty) values it was created with and the screen/PDF stay blank after the masters are filled in.
+        Issued and cancelled invoices are never touched: they are the snapshot taken at issue."""
+        if inv.status != DRAFT:
+            return inv
+        _snapshot_parties(db, inv, inv.customer, None)
+        _refresh_line_tax(db, inv)
+        _recompute(db, inv)
+        db.commit()
+        db.refresh(inv)
+        return inv
+
+    @staticmethod
+    def pdf_extras(db: Session) -> Dict:
+        co = _company(db)
+        return {"seller_pan": co.pan if co else None, "bank_details": co.bank_details if co else None,
+                "terms": co.terms if co else None}
+
+    @staticmethod
     def list_invoices(db: Session, status_filter: Optional[str] = None, customer_id: Optional[str] = None) -> List[Dict]:
         q = db.query(SalesInvoice)
         if status_filter:

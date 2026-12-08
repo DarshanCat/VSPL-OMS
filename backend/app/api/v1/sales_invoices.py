@@ -78,7 +78,7 @@ def set_part_tax(part_id: str, payload: PartTaxIn, db: Session = Depends(get_db)
 
 @router.get("/{invoice_id}", response_model=InvoiceOut)
 def get_invoice(invoice_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles(*INVOICE_VIEW_ROLES))):
-    return _out(S.get(db, invoice_id))
+    return _out(S.refresh_draft(db, S.get(db, invoice_id)))
 
 
 @router.put("/{invoice_id}", response_model=InvoiceOut)
@@ -107,7 +107,7 @@ def cancel_invoice(invoice_id: str, payload: InvoiceCancelRequest, db: Session =
 
 @router.get("/{invoice_id}/pdf")
 def invoice_pdf(invoice_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles(*INVOICE_VIEW_ROLES))):
-    inv = S.get(db, invoice_id)
-    data = render_invoice_pdf(_out(inv))
+    inv = S.refresh_draft(db, S.get(db, invoice_id))
+    data = render_invoice_pdf({**_out(inv), **S.pdf_extras(db)})
     name = (inv.invoice_number or f"draft-{str(inv.id)[:8]}").replace("/", "-")
     return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}.pdf"'})

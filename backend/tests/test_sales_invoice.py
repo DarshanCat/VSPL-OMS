@@ -293,3 +293,24 @@ def test_draft_refresh_picks_up_tax_details_entered_after_the_draft(env):
     S.set_part_tax(env.db, "P-1", PartTaxIn(hsn_code="7325", gst_rate=18), env.admin)
     inv = S.update_draft(env.db, str(inv.id), InvoiceDraftUpdate(), env.admin)
     assert S.serialize(inv)["issues"] == [] and inv.tax_mode == "INTRA" and float(inv.cgst_total) == 22.5
+
+
+def test_draft_picks_up_company_hsn_and_gst_filled_in_after_it_was_created(env):
+    """The reported bug: a draft made while the masters were empty stayed blank (no company, HSN, GST) after they were filled."""
+    wo = _ready(env, qty=100, price=1000.0)
+    draft = _draft(env, wo, 10)
+    assert draft.seller_name is None and draft.lines[0].hsn_code is None and draft.lines[0].gst_rate is None
+    assert S.serialize(draft)["issues"]                                            # tells the user what is missing
+
+    _setup(env)                                                                    # company profile + customer + part tax entered
+    fresh = S.refresh_draft(env.db, S.get(env.db, str(draft.id)))
+    data = S.serialize(fresh)
+    assert data["seller_name"] == "Vijay Spheroidals" and data["seller_gstin"] == "29BBBBB1111B1Z6"
+    assert data["lines"][0]["hsn_code"] == "7325" and data["lines"][0]["gst_rate"] == 18.0
+    assert data["tax_mode"] == "INTRA" and data["cgst_total"] == 900.0 and data["sgst_total"] == 900.0 and data["grand_total"] == 11800.0
+    assert data["issues"] == []
+    pdf = render_invoice_pdf({**data, "seller_pan": "AAAAA0000A", "bank_details": "Bank X\nA/c 123", "terms": "Subject to Bangalore jurisdiction"})
+    assert pdf.startswith(b"%PDF")
+    S.issue(env.db, str(draft.id), env.admin)
+    snap = S.refresh_draft(env.db, S.get(env.db, str(draft.id)))                  # issued invoices are never refreshed
+    assert snap.status == "ISSUED"
