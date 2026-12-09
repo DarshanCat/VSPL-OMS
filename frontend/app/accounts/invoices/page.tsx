@@ -249,13 +249,20 @@ function InvoiceModal({ invoice, canIssue, canCancel, onClose, onChanged, onDele
   const [state, setState] = useState("");
   const [gst, setGst] = useState("");
   const [tax, setTax] = useState<Record<string, { hsn: string; rate: string }>>({});
+  const [co, setCo] = useState({ legal_name: "", gstin: "", address: "", state_code: "", pan: "", bank_details: "", terms: "", series_prefix: "VSPL" });
 
-  useEffect(() => { setErr(""); setShowCancel(false); setCancelReason(""); setState(""); setGst(""); setTax({}); }, [invoice?.id]);
+  // Prefill the entry boxes with what is on the draft now, so nothing typed before is lost and edits are obvious.
+  useEffect(() => {
+    setErr(""); setShowCancel(false); setCancelReason("");
+    setGst(invoice?.bill_to_gstin || ""); setState(/^\d{2}$/.test(invoice?.place_of_supply || "") ? (invoice?.place_of_supply as string) : "");
+    const t: Record<string, { hsn: string; rate: string }> = {};
+    (invoice?.lines || []).forEach((l) => { if (l.part_number && !t[l.part_number]) t[l.part_number] = { hsn: l.hsn_code || "", rate: l.gst_rate == null ? "" : String(l.gst_rate) }; });
+    setTax(t);
+    if (invoice?.status === "DRAFT") getInvoiceCompany().then((c) => c && setCo({ legal_name: c.legal_name || "", gstin: c.gstin || "", address: c.address || "", state_code: c.state_code || "", pan: c.pan || "", bank_details: c.bank_details || "", terms: c.terms || "", series_prefix: c.series_prefix || "VSPL" })).catch(() => {});
+  }, [invoice?.id, invoice?.status]);
   if (!invoice) return <Modal isOpen={false} onClose={onClose} title="" children={null} />;
   const draft = invoice.status === "DRAFT";
   const parts = Array.from(new Set(invoice.lines.map((l) => l.part_number).filter(Boolean))) as string[];
-  const needsCustomerTax = invoice.issues.some((i) => i.includes("GSTIN") && i.startsWith("Customer")) || invoice.issues.some((i) => i.startsWith("Place of supply"));
-  const needsPartTax = invoice.issues.some((i) => i.includes("HSN") || i.includes("GST rate"));
 
   const run = async (fn: () => Promise<SalesInvoice | void>, msg?: string) => {
     setBusy(true); setErr("");
@@ -273,6 +280,11 @@ function InvoiceModal({ invoice, canIssue, canCancel, onClose, onChanged, onDele
     return updateInvoiceDraft(invoice.id, {});            // re-reads the masters into the draft
   }, "Tax details saved.");
 
+  const saveCompany = () => run(async () => {
+    await saveInvoiceCompany(co as any);
+    return updateInvoiceDraft(invoice.id, {});            // the draft picks up the company details
+  }, "Company details saved.");
+
   return (
     <Modal isOpen={!!invoice} onClose={onClose} maxWidth="2xl"
       title={invoice.invoice_number ? `Invoice ${invoice.invoice_number}` : "Draft invoice"}
@@ -284,25 +296,46 @@ function InvoiceModal({ invoice, canIssue, canCancel, onClose, onChanged, onDele
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
             <div className="font-bold text-amber-700 dark:text-amber-400 mb-1">Fix these before you can issue:</div>
             <ul className="list-disc pl-4 space-y-0.5 text-amber-800 dark:text-amber-300">{invoice.issues.map((i) => <li key={i}>{i}</li>)}</ul>
-            {(needsCustomerTax || needsPartTax) && canIssue && (
-              <div className="mt-3 space-y-2 border-t border-amber-500/30 pt-3">
-                {needsCustomerTax && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div><label className="font-bold">Customer GSTIN</label><input className={inputCls} placeholder={invoice.bill_to_gstin || "29AAAAA0000A1Z5"} value={gst} onChange={(e) => setGst(e.target.value)} /></div>
-                    <div><label className="font-bold">Customer state code</label><input className={inputCls} maxLength={2} placeholder="29" value={state} onChange={(e) => setState(e.target.value)} /></div>
-                  </div>
-                )}
-                {needsPartTax && parts.map((p) => (
-                  <div key={p} className="grid grid-cols-3 gap-2 items-end">
-                    <div className="font-mono font-bold pb-2">{p}</div>
-                    <div><label className="font-bold">HSN code</label><input className={inputCls} value={tax[p]?.hsn || ""} onChange={(e) => setTax((t) => ({ ...t, [p]: { hsn: e.target.value, rate: t[p]?.rate ?? "" } }))} /></div>
-                    <div><label className="font-bold">GST %</label><input type="number" min={0} className={inputCls} value={tax[p]?.rate ?? ""} onChange={(e) => setTax((t) => ({ ...t, [p]: { hsn: t[p]?.hsn || "", rate: e.target.value } }))} /></div>
-                  </div>
-                ))}
-                <button disabled={busy} onClick={saveTax} className="rounded-xl bg-amber-600 px-3 py-1.5 font-bold text-white disabled:opacity-50">Save tax details</button>
-              </div>
-            )}
           </div>
+        )}
+
+
+        {draft && canIssue && (
+          <details open={invoice.issues.length > 0} className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3">
+            <summary className="cursor-pointer font-bold">Enter or edit tax and company details</summary>
+            <div className="mt-3 space-y-4">
+              <div>
+                <div className="mb-1 font-bold text-zinc-600 dark:text-zinc-300">Your company (the sender on the invoice)</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div><label className="font-bold">Legal name</label><input className={inputCls} value={co.legal_name} onChange={(e) => setCo({ ...co, legal_name: e.target.value })} /></div>
+                  <div><label className="font-bold">GSTIN</label><input className={inputCls} value={co.gstin} onChange={(e) => setCo({ ...co, gstin: e.target.value.toUpperCase() })} /></div>
+                  <div className="col-span-2"><label className="font-bold">Address</label><textarea rows={2} className={inputCls} value={co.address} onChange={(e) => setCo({ ...co, address: e.target.value })} /></div>
+                  <div><label className="font-bold">State code (e.g. 29)</label><input className={inputCls} maxLength={2} value={co.state_code} onChange={(e) => setCo({ ...co, state_code: e.target.value })} /></div>
+                  <div><label className="font-bold">PAN</label><input className={inputCls} value={co.pan} onChange={(e) => setCo({ ...co, pan: e.target.value.toUpperCase() })} /></div>
+                  <div className="col-span-2"><label className="font-bold">Bank details</label><textarea rows={2} className={inputCls} value={co.bank_details} onChange={(e) => setCo({ ...co, bank_details: e.target.value })} /></div>
+                </div>
+                <button disabled={busy || !co.legal_name.trim()} onClick={saveCompany} className="mt-2 rounded-xl bg-blue-600 px-3 py-1.5 font-bold text-white disabled:opacity-50">Save company details</button>
+              </div>
+              <div className="border-t border-zinc-200 dark:border-zinc-800 pt-3">
+                <div className="mb-1 font-bold text-zinc-600 dark:text-zinc-300">Customer and parts</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div><label className="font-bold">Customer GSTIN</label><input className={inputCls} placeholder="29AAAAA0000A1Z5" value={gst} onChange={(e) => setGst(e.target.value.toUpperCase())} /></div>
+                  <div><label className="font-bold">Customer state code (place of supply)</label><input className={inputCls} maxLength={2} placeholder="29" value={state} onChange={(e) => setState(e.target.value)} /></div>
+                </div>
+                <div className="mt-2 space-y-2">
+                  {parts.map((p) => (
+                    <div key={p} className="grid grid-cols-3 gap-2 items-end">
+                      <div className="font-mono font-bold pb-2">{p}</div>
+                      <div><label className="font-bold">HSN code</label><input className={inputCls} value={tax[p]?.hsn || ""} onChange={(e) => setTax((t) => ({ ...t, [p]: { hsn: e.target.value, rate: t[p]?.rate ?? "" } }))} /></div>
+                      <div><label className="font-bold">GST %</label><input type="number" min={0} className={inputCls} value={tax[p]?.rate ?? ""} onChange={(e) => setTax((t) => ({ ...t, [p]: { hsn: t[p]?.hsn || "", rate: e.target.value } }))} /></div>
+                    </div>
+                  ))}
+                </div>
+                <button disabled={busy} onClick={saveTax} className="mt-2 rounded-xl bg-amber-600 px-3 py-1.5 font-bold text-white disabled:opacity-50">Save customer and part tax details</button>
+                <p className="mt-1 text-[11px] text-zinc-500">HSN and GST % are saved on the part, so every later invoice for that part uses them.</p>
+              </div>
+            </div>
+          </details>
         )}
 
         <div className="grid grid-cols-2 gap-3 rounded-xl bg-zinc-50 dark:bg-zinc-900/60 p-3">
