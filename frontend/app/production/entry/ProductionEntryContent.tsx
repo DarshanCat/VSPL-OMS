@@ -851,6 +851,8 @@ export function ProductionEntryContent() {
                     w.current_stage === activeGate ||
                     (w.is_at_vendor && (w.vendor_dispatch_stage === activeGate || w.vendor_target_return_stage === activeGate))
                 );
+                // Setups belong to the F1 (first stage) plan, so they are only shown while the F1 gate is selected.
+                const showSetups = activeGate === "F1";
                 const setups = new Map<string, { n: number; closed: boolean }>();
                 let noSetup = 0;
                 atGate.forEach((w) => {
@@ -860,11 +862,11 @@ export function ProductionEntryContent() {
                     setups.set(w.setup_number, e);
                   } else noSetup += 1;
                 });
-                const shown = atGate.filter((w) => !setupFilter || (setupFilter === "__none" ? !w.setup_number : w.setup_number === setupFilter));
+                const shown = atGate.filter((w) => !showSetups || !setupFilter || (setupFilter === "__none" ? !w.setup_number : w.setup_number === setupFilter));
                 const sel = "rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2.5 text-xs text-zinc-900 dark:text-zinc-100 font-mono font-bold focus:outline-none";
                 return (
                   <>
-                    {setups.size > 0 && (
+                    {showSetups && setups.size > 0 && (
                       <select
                         value={setupFilter}
                         onChange={(e) => setSetupFilter(e.target.value)}
@@ -885,7 +887,7 @@ export function ProductionEntryContent() {
                         const isDispatch = w.current_stage?.toUpperCase().includes("DISPATCH");
                         return (
                           <option key={w.wo_number} value={w.wo_number}>
-                            {w.wo_number} — {w.current_stage} ({w.customer_code}){w.setup_number ? ` · Setup ${w.setup_number}` : ""}
+                            {w.wo_number} — {w.current_stage} ({w.customer_code}){showSetups && w.setup_number ? ` · Setup ${w.setup_number}` : ""}
                             {w.is_at_vendor
                               ? ` [VEND: ${w.vendor_name || "Vendor"}]`
                               : isPacking
