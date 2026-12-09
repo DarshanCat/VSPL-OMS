@@ -230,6 +230,7 @@ def auto_migrate_schema():
         "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS client_request_id VARCHAR;",
         "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS customer_po VARCHAR;",
         "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS invoice_number VARCHAR;",
+        "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS tally_number VARCHAR(100);",
         "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS dispatched_qty INTEGER DEFAULT 0;",
         "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS dispatch_date TIMESTAMP;",
         "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS transporter VARCHAR;",

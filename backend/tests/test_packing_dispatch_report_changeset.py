@@ -206,3 +206,25 @@ def test_existing_rbac_regression_dispatch_still_gated(client, test_db):
         "wo_number": "WO-RBAC-2", "invoice_number": "INV-1", "dispatched_quantity": 5
     }, headers=sales_headers)
     assert resp.status_code == 403
+
+
+def test_dispatch_stores_the_typed_tally_number(test_db):
+    """The department types the Tally number by hand; it is saved with the invoice number and listed in history."""
+    from app.models.dispatch import Dispatch
+    from app.models.packing import PackingRecord
+    from app.schemas.dispatch import DispatchRequest
+    from app.services.dispatch_service import DispatchService
+
+    wo = _make_wo(test_db, "WO-TLY-1", "OAR-TLY-1", 10)
+    test_db.add(PackingRecord(work_order_id=wo.id, fi_approved_qty=10, available_for_packing=0, received_qty=10, packed_qty=10, pending_qty=0, ready_for_dispatch_qty=10, dispatched_qty=0, status="ready"))
+    test_db.commit()
+
+    DispatchService.execute_dispatch(
+        test_db, DispatchRequest(wo_number="WO-TLY-1", invoice_number="INV-TLY-1", tally_number="  TLY/26-27/0412 ",
+                                 dispatched_quantity=4), current_user=None)
+    d = test_db.query(Dispatch).filter(Dispatch.invoice_number == "INV-TLY-1").one()
+    assert d.tally_number == "TLY/26-27/0412"
+
+    DispatchService.execute_dispatch(
+        test_db, DispatchRequest(wo_number="WO-TLY-1", invoice_number="INV-TLY-2", dispatched_quantity=2), current_user=None)
+    assert test_db.query(Dispatch).filter(Dispatch.invoice_number == "INV-TLY-2").one().tally_number is None

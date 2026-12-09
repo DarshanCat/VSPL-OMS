@@ -245,6 +245,7 @@ class DispatchService:
             client_request_id=req.client_request_id.strip() if req.client_request_id else None,
             customer_po=customer_po,
             invoice_number=req.invoice_number.strip(),
+            tally_number=(req.tally_number or "").strip() or None,
             dispatched_qty=req.dispatched_quantity,
             dispatch_date=now,
             unit_price=unit_price,
@@ -278,7 +279,7 @@ class DispatchService:
             entity_id=req.invoice_number,
             old_value=f"Ready for Dispatch: {ready_qty}",
             new_value=f"Dispatched: {req.dispatched_quantity}, Total Value: {total_invoice_val}, Payment: {payment_status}",
-            details=f"WO: {wo.wo_number}, Invoice: {req.invoice_number}, Price/pc: {unit_price}, Vehicle: {req.vehicle_number or 'N/A'}"
+            details=f"WO: {wo.wo_number}, Invoice: {req.invoice_number}, Tally: {(req.tally_number or '').strip() or 'N/A'}, Price/pc: {unit_price}, Vehicle: {req.vehicle_number or 'N/A'}"
         )
         db.add(audit)
 
@@ -443,6 +444,7 @@ class DispatchService:
                 part_number=part_no,
                 customer_part_number=cust_part_no,
                 invoice_number=d.invoice_number or "N/A",
+                tally_number=d.tally_number,
                 dispatched_qty=d.dispatched_qty,
                 dispatch_date=d.dispatch_date or datetime.now(),
                 dispatcher_name=dispatcher,

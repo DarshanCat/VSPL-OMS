@@ -53,6 +53,7 @@ export default function DispatchPage() {
   // Dispatch Action Modal
   const [selectedItem, setSelectedItem] = useState<any>(null);
   const [invoiceNo, setInvoiceNo] = useState("");
+  const [tallyNo, setTallyNo] = useState("");
   const [invoiceAmount, setInvoiceAmount] = useState("");
   // Issued tax invoices that cover the selected work order (Accounts > Tax Invoices). When there is one, dispatch is made against it.
   const [issuedInvs, setIssuedInvs] = useState<{ id: string; invoice_number: string; qty: number; rate: number; grand_total: number }[]>([]);
@@ -128,6 +129,7 @@ export default function DispatchPage() {
     setDispatchQty("");
     const invCount = history.length + 1;
     setInvoiceNo(`INV-2026-${String(invCount).padStart(4, "0")}`);
+    setTallyNo("");
     setInvoiceAmount("");
     setIssuedInvs([]);
     setSalesInvoiceId("");
@@ -196,6 +198,7 @@ export default function DispatchPage() {
       const res = await executeDispatch({
         wo_number: selectedItem.wo_number,
         invoice_number: salesInvoiceId ? undefined : invoiceNo.trim(),
+        tally_number: tallyNo.trim() || undefined,
         sales_invoice_id: salesInvoiceId || undefined,
         dispatched_quantity: qty,
         unit_price: unitPrice !== "" ? Number(unitPrice) : undefined,
@@ -373,6 +376,7 @@ export default function DispatchPage() {
     const s = search.toLowerCase();
     return (
       h.invoice_number?.toLowerCase().includes(s) ||
+      h.tally_number?.toLowerCase().includes(s) ||
       h.wo_number?.toLowerCase().includes(s) ||
       h.customer_name?.toLowerCase().includes(s) ||
       h.customer_code?.toLowerCase().includes(s) ||
@@ -676,6 +680,7 @@ export default function DispatchPage() {
                   <thead className="border-b border-zinc-200 dark:border-zinc-800 text-zinc-400 uppercase text-[10px] font-bold">
                     <tr>
                       <th className="py-3 px-3">Invoice Number</th>
+                      <th className="py-3 px-3">Tally No</th>
                       <th className="py-3 px-3">Dispatch Date</th>
                       <th className="py-3 px-3">Work Order</th>
                       <th className="py-3 px-3">Customer</th>
@@ -692,7 +697,7 @@ export default function DispatchPage() {
                   <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60 font-medium">
                     {filteredHistory.length === 0 ? (
                       <tr>
-                        <td colSpan={11} className="py-8 text-center text-zinc-400 text-xs">
+                        <td colSpan={12} className="py-8 text-center text-zinc-400 text-xs">
                           No matching dispatch invoices found.
                         </td>
                       </tr>
@@ -704,6 +709,7 @@ export default function DispatchPage() {
                             <td className="py-3 px-3 font-mono font-bold text-emerald-600 dark:text-emerald-400">
                               {h.invoice_number}
                             </td>
+                            <td className="py-3 px-3 font-mono text-zinc-700 dark:text-zinc-300">{h.tally_number || "—"}</td>
                             <td className="py-3 px-3 text-zinc-500">{h.dispatch_date?.substring(0, 10)}</td>
                             <td className="py-3 px-3 font-mono font-bold text-zinc-900 dark:text-zinc-100">
                               <Link href={`/production/tracking?wo=${h.wo_number}`} className="hover:underline">
@@ -959,6 +965,18 @@ export default function DispatchPage() {
                   value={invoiceNo}
                   onChange={(e) => setInvoiceNo(e.target.value)}
                   placeholder="e.g. INV-2026-0082"
+                  className="mt-1.5 w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs font-mono font-bold text-zinc-900 dark:text-zinc-50 focus:border-emerald-500 focus:outline-none"
+                />
+                <label htmlFor="tally-number" className="mt-3 block text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                  Tally Number
+                </label>
+                <input
+                  id="tally-number"
+                  type="text"
+                  maxLength={100}
+                  value={tallyNo}
+                  onChange={(e) => setTallyNo(e.target.value)}
+                  placeholder="Type the Tally entry number (entered by the department)"
                   className="mt-1.5 w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs font-mono font-bold text-zinc-900 dark:text-zinc-50 focus:border-emerald-500 focus:outline-none"
                 />
                 <label htmlFor="invoice-amount" hidden={issuedInvs.length > 0} className="mt-3 block text-xs font-semibold text-zinc-700 dark:text-zinc-300">

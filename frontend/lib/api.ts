@@ -603,6 +603,7 @@ export interface DispatchItem {
   part_number: string;
   customer_part_number?: string | null;
   invoice_number: string;
+  tally_number?: string | null;
   dispatched_qty: number;
   dispatch_date: string;
   dispatcher_name?: string | null;
@@ -657,6 +658,7 @@ export async function executeDispatch(payload: {
   remarks?: string;
   client_request_id?: string;
   invoice_amount?: string;
+  tally_number?: string;
 }) {
   const { data } = await api.post("/api/v1/dispatch/ship", payload);
   return data;
