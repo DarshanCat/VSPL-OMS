@@ -72,7 +72,8 @@ def _price_target(line, schedule, order=None):
     return None
 
 
-def collect_items(db: Session, include: Optional[List[str]] = None) -> List[Dict]:
+def collect_items(db: Session, include: Optional[List[str]] = None, flow: Optional[List[Dict]] = None) -> List[Dict]:
+    """`flow`, when given, also receives one row per accepted OAR (open or fully delivered) for the OAR generated / delivered totals."""
     include = [s.upper() for s in (include or SOURCES)]
     items: List[Dict] = []
 
@@ -132,11 +133,16 @@ def collect_items(db: Session, include: Optional[List[str]] = None) -> List[Dict
         if "OAR" not in include or o.status == OrderStatus.REJECT:
             continue
         pending = max((o.po_qty or 0) - disp.get(str(o.id), 0) - (o.fulfilled_from_stock_qty or 0), 0)
-        if pending <= 0:
-            continue
         price = line.unit_price if line is not None and line.unit_price else None
         if price is None and o.schedule_id and schedules.get(str(o.schedule_id)) and schedules[str(o.schedule_id)].unit_price:
             price = schedules[str(o.schedule_id)].unit_price
+        if flow is not None:
+            qty = o.po_qty or 0
+            flow.append({"customer": o.customer.name if o.customer else "", "qty": qty, "pending": min(pending, qty),
+                         "delivered": max(qty - pending, 0), "price": price or 0.0,
+                         "created": o.created_at.date() if o.created_at else None})
+        if pending <= 0:
+            continue
         items.append({
             "source": "OAR", "ref": o.oar_number or "", "customer": o.customer.name if o.customer else "",
             "po": o.customer_po, "part": o.part.part_number if o.part else "", "description": (o.part.description if o.part else "") or "", "pending_qty": pending,
@@ -191,10 +197,22 @@ def _oar_summary(by_source: Dict) -> Dict:
             "not_done_split": {"PO_LINE": pack("PO_LINE"), "SCHEDULE": pack("SCHEDULE")}}
 
 
+def _oar_flow(flow: List[Dict], today: date) -> Dict:
+    """Every accepted OAR: how many pieces / how much value was generated, how much has gone out, how much is still to go.
+    generated = delivered + to_deliver, so a dispatch moves pieces and value from the second to the first."""
+    def tot(rows, key):
+        return {"count": len(rows), "qty": sum(r["qty"] if key == "generated" else r[key] for r in rows),
+                "value": round(sum((r["qty"] if key == "generated" else r[key]) * r["price"] for r in rows), 2)}
+    month = [r for r in flow if r["created"] and (r["created"].year, r["created"].month) == (today.year, today.month)]
+    return {"generated": tot(flow, "generated"), "delivered": tot([r for r in flow if r["delivered"] > 0], "delivered"),
+            "to_deliver": tot([r for r in flow if r["pending"] > 0], "pending"), "generated_this_month": tot(month, "generated")}
+
+
 def build_report(db: Session, include: Optional[List[str]] = None, today: Optional[date] = None, customer: Optional[str] = None) -> Dict:
     today = today or date.today()
     bks = buckets_for(today)
-    items = collect_items(db, include)
+    flow: List[Dict] = []
+    items = collect_items(db, include, flow)
     # every customer with open orders (for the picker), before the one-customer filter
     cust_totals: Dict[str, Dict] = {}
     for it in items:
@@ -208,6 +226,7 @@ def build_report(db: Session, include: Optional[List[str]] = None, today: Option
     if customer:
         want = customer.strip().lower()
         items = [it for it in items if (it["customer"] or "").strip().lower() == want]
+        flow = [f for f in flow if (f["customer"] or "").strip().lower() == want]
     def _new(key, label):
         return {"key": key, "label": label, "count": 0, "value": 0.0, "qty": 0,
                 "by_source": {src: {"count": 0, "value": 0.0} for src in SOURCES}}
@@ -244,6 +263,7 @@ def build_report(db: Session, include: Optional[List[str]] = None, today: Option
         "total": {"count": len(items), "value": round(sum(r["value"] for r in rows), 2), "qty": sum(r["qty"] for r in rows)},
         "by_source": {k: {"count": v["count"], "value": round(v["value"], 2), "qty": v["qty"]} for k, v in by_source.items()},
         "oar": _oar_summary(by_source),
+        "oar_flow": _oar_flow(flow, today),
         "top_customers": [{**c, "value": round(c["value"], 2)} for c in top],
         "overdue": {"count": len(overdue), "value": round(sum(i["value"] for i in overdue), 2)},
         "no_price_count": sum(1 for i in items if not i["has_price"]),

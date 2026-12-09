@@ -207,6 +207,33 @@ export function OrderStatusPanel() {
                 foot={`${(data.oar.not_done_split?.PO_LINE.qty ?? 0).toLocaleString("en-IN")} pcs on PO lines · ${(data.oar.not_done_split?.SCHEDULE.qty ?? 0).toLocaleString("en-IN")} pcs on schedules`} />
             </div>
 
+            {data.oar_flow && (() => {
+              const f = data.oar_flow!;
+              const pct = f.generated.qty ? Math.min(100, Math.round((f.delivered.qty / f.generated.qty) * 100)) : 0;
+              const n = (x: number) => x.toLocaleString("en-IN");
+              const Stat = ({ label, qty, value, tone }: { label: string; qty: number; value: number; tone: string }) => (
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">{label}</p>
+                  <p className={`mt-1 text-2xl font-extrabold tabular-nums leading-tight ${tone}`}>{n(qty)} <span className="text-xs font-semibold text-zinc-500">pcs</span></p>
+                  <p className="text-sm font-bold tabular-nums text-zinc-800 dark:text-zinc-100" title={inrFull(value)}>{inrCompact(value)}</p>
+                </div>
+              );
+              return (
+                <Card title="OARs generated, delivered and still to deliver" hint="Every accepted OAR, including the ones already fully delivered. Each dispatch moves pieces and value from “still to deliver” to “delivered”.">
+                  <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                    <Stat label="OAR generated (all time)" qty={f.generated.qty} value={f.generated.value} tone="text-blue-600" />
+                    <Stat label="Delivered / dispatched" qty={f.delivered.qty} value={f.delivered.value} tone="text-emerald-600" />
+                    <Stat label="Still to deliver" qty={f.to_deliver.qty} value={f.to_deliver.value} tone="text-amber-600" />
+                    <Stat label="Generated this month" qty={f.generated_this_month.qty} value={f.generated_this_month.value} tone="text-violet-600" />
+                  </div>
+                  <div className="mt-4">
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
+                    <p className="mt-1 text-[11px] text-zinc-500">{pct}% of generated OAR pieces delivered · {n(f.generated.count)} OARs generated, {n(f.to_deliver.count)} still open</p>
+                  </div>
+                </Card>
+              );
+            })()}
+
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
               <Card className="lg:col-span-2" title="Pending value by delivery month" hint="Click a column to filter the orders below">
                 <MonthChart rows={chartRows} series={activeSeries.length ? activeSeries : [SOURCES[0]]} activeKey={bucket} onSelect={setBucket} />

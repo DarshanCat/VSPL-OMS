@@ -168,3 +168,26 @@ def test_customer_filter_and_one_sheet_per_customer(env):
     assert wb.sheetnames[0] == "Summary" and len(wb.sheetnames) == 3
     assert "Other Co" in " ".join(wb.sheetnames).replace("Other CoLtd", "Other Co")   # unsafe sheet characters are dropped
     assert wb["Summary"].max_row == 6
+
+
+def test_oar_flow_shows_generated_delivered_and_still_to_deliver(env):
+    _po(env, "PO-F", 100, 50.0, date(2026, 12, 5))
+    _order(env, "PO-F", 100, date(2026, 12, 10))
+    f = svc.build_report(env.db, today=date(2026, 11, 26))["oar_flow"]
+    assert f["generated"]["qty"] == 100 and f["generated"]["value"] == 5000.0
+    assert f["delivered"]["qty"] == 0 and f["to_deliver"]["qty"] == 100
+    other = 100    # the helper that makes a work order also makes its own 100-pc OAR (no price), which stays untouched below
+    # a dispatch moves pieces and value from "still to deliver" to "delivered"; "generated" does not change
+    wo = mkwo(env, "WO-F1", qty=100)
+    wo.order_id = env.db.query(Order).filter(Order.customer_po == "PO-F").one().id
+    env.db.add(Dispatch(work_order_id=wo.id, dispatched_qty=40, customer_po="PO-F"))
+    env.db.commit()
+    f = svc.build_report(env.db, today=date(2026, 11, 26))["oar_flow"]
+    assert (f["generated"]["qty"], f["generated"]["value"]) == (100 + other, 5000.0)
+    assert (f["delivered"]["qty"], f["delivered"]["value"]) == (40, 2000.0)
+    assert (f["to_deliver"]["qty"], f["to_deliver"]["value"]) == (60 + other, 3000.0)
+    # a fully delivered OAR leaves the pending list but still counts as generated and delivered
+    env.db.add(Dispatch(work_order_id=wo.id, dispatched_qty=60, customer_po="PO-F"))
+    env.db.commit()
+    rep = svc.build_report(env.db, today=date(2026, 11, 26))
+    assert rep["oar_flow"]["delivered"]["qty"] == 100 and rep["oar_flow"]["to_deliver"]["qty"] == other and rep["total"]["count"] == 1

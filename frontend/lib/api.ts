@@ -2816,6 +2816,7 @@ export interface SalesOrderStatus {
   total: { count: number; value: number; qty: number };
   by_source: Record<"OAR" | "PO_LINE" | "SCHEDULE", { count: number; value: number; qty?: number }>;
   oar: OarSplit;
+  oar_flow?: Record<"generated" | "delivered" | "to_deliver" | "generated_this_month", { count: number; qty: number; value: number }>;
   top_customers: { customer: string; count: number; value: number }[];
   overdue: { count: number; value: number };
   no_price_count: number;
