@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, Loader2, RefreshCw, Search, Send, X } from "lucide-react";
 import {
-  approveDcIntent, cancelDcIntent, closeShortDcIntent, DcIntent, DcIntentStatus, listDcIntents, planningErrorText, resendDcIntent,
+  approveDcIntent, cancelDcIntent, cancelDcTripWithDc, canCancelDcTrip, closeShortDcIntent, DcIntent, DcIntentStatus, listDcIntents, planningErrorText, resendDcIntent,
 } from "@/lib/api";
 
 // Vendor Tracking: dispatches sent to vendors through DC Software. The gate sends pieces and a receive gate (Production
@@ -74,7 +74,7 @@ export function DcDispatchesPanel() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [ask, setAsk] = useState<{ kind: "cancel" | "short"; row: DcIntent } | null>(null);
+  const [ask, setAsk] = useState<{ kind: "cancel" | "cancel-dc" | "short"; row: DcIntent } | null>(null);
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -123,8 +123,11 @@ export function DcDispatchesPanel() {
     const { kind, row } = ask;
     const reason = why.trim();
     setAsk(null); setWhy("");
-    await run(`${kind}-${row.id}`, () => (kind === "cancel" ? cancelDcIntent(row.id, reason) : closeShortDcIntent(row.id, reason)),
-      kind === "cancel" ? `Cancelled ${row.wo_number}. The pieces are back at ${row.stage}.` : `Closed the ${row.missing_qty} missing pieces of ${row.wo_number} as scrap.`);
+    await run(`${kind}-${row.id}`,
+      () => (kind === "cancel" ? cancelDcIntent(row.id, reason) : kind === "cancel-dc" ? cancelDcTripWithDc(row.id, reason) : closeShortDcIntent(row.id, reason)),
+      kind === "cancel" ? `Cancelled ${row.wo_number}. The pieces are back at ${row.stage}.`
+        : kind === "cancel-dc" ? `Cancelled the trip of ${row.wo_number} and removed DC ${row.dc_number}. The pieces are back at ${row.stage}.`
+        : `Closed the ${row.missing_qty} missing pieces of ${row.wo_number} as scrap.`);
   };
 
   const inputCls = "w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100";
@@ -254,6 +257,11 @@ export function DcDispatchesPanel() {
                       <button type="button" onClick={() => run(`re-${i.id}`, () => resendDcIntent(i.id), "Sent to DC Software again.")}
                         className="rounded-lg border border-zinc-200 dark:border-zinc-700 px-2.5 py-1 text-[10px] font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800">Resend</button>
                     )}
+                    {i.cancellable_with_dc && canCancelDcTrip() && (
+                      <button type="button" onClick={() => { setAsk({ kind: "cancel-dc", row: i }); setWhy(""); }}
+                        title="Nothing has been received. Cancels the trip and deletes its DC."
+                        className="rounded-lg border border-rose-300 dark:border-rose-800 px-2.5 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40">Cancel trip</button>
+                    )}
                     {i.status === "PLANNED" && (
                       <button type="button" onClick={() => { setAsk({ kind: "cancel", row: i }); setWhy(""); }}
                         className="rounded-lg border border-zinc-200 dark:border-zinc-700 px-2.5 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40">Cancel</button>
@@ -267,18 +275,20 @@ export function DcDispatchesPanel() {
       </div>
 
       {ask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={ask.kind === "cancel" ? "Cancel dispatch" : "Close missing pieces"}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={ask.kind === "short" ? "Close missing pieces" : ask.kind === "cancel-dc" ? "Cancel trip and delete DC" : "Cancel dispatch"}>
           <div className="w-full max-w-sm rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-3 shadow-xl">
             <h3 className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100">
-              {ask.kind === "cancel" ? `Cancel ${ask.row.wo_number}?` : `Close ${ask.row.missing_qty} missing pieces of ${ask.row.wo_number}?`}
+              {ask.kind === "cancel" ? `Cancel ${ask.row.wo_number}?` : ask.kind === "cancel-dc" ? `Cancel the trip and delete DC ${ask.row.dc_number}?` : `Close ${ask.row.missing_qty} missing pieces of ${ask.row.wo_number}?`}
             </h3>
             <p className="text-[11px] text-zinc-500">
-              {ask.kind === "cancel" ? "Only possible before Stores create the DC. The pieces go back to the gate." : "They are counted as scrap on the trip. A reason is required."}
+              {ask.kind === "cancel" ? "Only possible before Stores create the DC. The pieces go back to the gate."
+                : ask.kind === "cancel-dc" ? `This will DELETE DC ${ask.row.dc_number} in DC Software and cancel the trip. The ${ask.row.qty} pieces go back to ${ask.row.stage}. It only works while nothing has been received and the DC has not been dispatched; otherwise nothing changes. A reason is required.`
+                : "They are counted as scrap on the trip. A reason is required."}
             </p>
             <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Reason" maxLength={500} className={inputCls} aria-label="Reason" autoFocus />
             <div className="flex items-center gap-2">
               <button type="button" onClick={confirm} disabled={why.trim().length < 3} className="rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 px-4 py-2 text-xs font-bold text-white">
-                {ask.kind === "cancel" ? "Cancel dispatch" : "Close as scrap"}
+                {ask.kind === "cancel" ? "Cancel dispatch" : ask.kind === "cancel-dc" ? "Cancel trip and delete DC" : "Close as scrap"}
               </button>
               <button type="button" onClick={() => setAsk(null)} className="rounded-xl px-3 py-2 text-xs font-bold text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">Keep it</button>
             </div>

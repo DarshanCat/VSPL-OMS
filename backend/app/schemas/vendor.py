@@ -95,6 +95,7 @@ class VendorDispatchItem(BaseModel):
     done_qty: int = 0
     cancelled_at: Optional[datetime] = None
     cancel_reason: Optional[str] = None
+    dc_linked: bool = False
 
 
 class VendorSummaryResponse(BaseModel):

@@ -1910,6 +1910,7 @@ export interface VendorDispatchItem {
   done_qty?: number;
   cancelled_at?: string | null;
   cancel_reason?: string | null;
+  dc_linked?: boolean;   // the trip belongs to a live DC Software dispatch: cancelling it also deletes the DC
 }
 
 export interface VendorTripResult {
@@ -2999,6 +3000,7 @@ export interface DcIntent {
   approved_by_name: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
+  cancellable_with_dc?: boolean;   // DC exists, nothing received: SCM/Admin may cancel it (the DC is deleted)
 }
 export interface DcPlanPayload {
   wo_number: string;
@@ -3022,6 +3024,15 @@ export async function planDcDispatch(payload: DcPlanPayload): Promise<DcIntent> 
 }
 export async function resendDcIntent(id: string): Promise<DcIntent> {
   const { data } = await api.post(`/api/v1/vendor/intents/${encodeURIComponent(id)}/resend`);
+  return data;
+}
+/** Only SCM and Admin are shown the buttons that cancel a trip together with its DC (the backend enforces it). */
+export function canCancelDcTrip(): boolean {
+  const all = [getCurrentUserRole(), ...getCurrentUserRoles()].map((r) => String(r || "").toLowerCase());
+  return all.includes("scm") || all.includes("admin");
+}
+export async function cancelDcTripWithDc(id: string, reason: string): Promise<DcIntent> {
+  const { data } = await api.post(`/api/v1/vendor/intents/${encodeURIComponent(id)}/cancel-with-dc`, { reason });
   return data;
 }
 export async function cancelDcIntent(id: string, reason: string): Promise<DcIntent> {

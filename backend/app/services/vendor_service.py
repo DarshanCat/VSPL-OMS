@@ -54,6 +54,11 @@ class VendorService:
         
         results = []
         now = datetime.now()
+        # trips that belong to a live DC Software dispatch (their DC exists): cancelled only by SCM/Admin, which removes the DC
+        from app.models.dc_intent import VendorDispatchIntent
+        ids = [d.id for d in dispatches]
+        dc_linked = {str(t) for (t,) in db.query(VendorDispatchIntent.trip_id).filter(
+            VendorDispatchIntent.trip_id.in_(ids), VendorDispatchIntent.status.in_(("DC_CREATED", "AT_VENDOR"))).all()} if ids else set()
         for d in dispatches:
             wo = d.work_order
             order = wo.order if wo else None
@@ -94,6 +99,7 @@ class VendorService:
                 "done_qty": d.done_qty or 0,
                 "cancelled_at": d.cancelled_at,
                 "cancel_reason": d.cancel_reason,
+                "dc_linked": str(d.id) in dc_linked,
             })
             
         return results

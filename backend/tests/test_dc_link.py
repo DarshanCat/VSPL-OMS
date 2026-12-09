@@ -635,3 +635,144 @@ def test_a_dc_trip_cannot_be_received_or_cancelled_by_hand(client, link):
     assert r.status_code == 409 and "through DC Software" in r.json()["detail"]
     assert client.post(f"/api/v1/vendor/trips/{tid}/cancel", json={"reason": "by hand"}).status_code == 409
     counted_once(e)
+
+
+# ------------------------------------------------------------------------- cancel a trip that has a DC (SCM/Admin)
+def _t(e, i):
+    e.db.expire_all()
+    return e.db.get(VendorDispatch, i.trip_id)
+
+def _dc_answers(e, code, detail="refused"):
+    """Make the fake DC Software answer the next calls with an HTTP error (e.g. 409 'DC already dispatched')."""
+    def fake(req, timeout=None):
+        e.sent.append({"url": req.full_url, "body": json.loads(req.data.decode())})
+        raise urllib.error.HTTPError(req.full_url, code, "x", {}, __import__("io").BytesIO(json.dumps({"ok": False, "error": detail}).encode()))
+    e.mp.setattr(svc_mod.urllib.request, "urlopen", fake)
+
+
+def _scm(e):
+    u = e.db.query(User).filter(User.email == "realscm@vspl.test").first()
+    if u is None:
+        u = User(full_name="real scm", email="realscm@vspl.test", hashed_password="x", role=UserRole.SCM)
+        e.db.add(u)
+        e.db.commit()
+    return u
+
+
+def test_scm_cancels_a_trip_with_a_dc_and_dc_software_deletes_it(link):
+    e = link
+    i = plan(e, qty=10)
+    fulfilled(e, i)
+    scm = _scm(e)
+    assert DcLinkService.to_dict(e.db, fresh(e, i))["cancellable_with_dc"] is True
+    j, resp = DcLinkService.cancel_with_dc(e.db, str(i.id), "Vendor cannot take it", user=scm)
+    assert j.status == "CANCELLED" and j.cancel_reason == "Vendor cannot take it"
+    assert _t(e, i).status == "CANCELLED" and resp["success"]
+    assert wip(e, "F1").inproc_qty == 10                                           # pieces are back at their gate
+    counted_once(e)
+    call = to_dc(e, "cancel-dc")[-1]
+    assert call["headers"]["x-oms-token"] == "to-dc-secret"
+    assert call["body"]["intent_id"] == str(i.id) and call["body"]["dc_number"] == "DC-77" and call["body"]["reason"] == "Vendor cannot take it"
+    log = e.db.query(AuditLog).filter(AuditLog.action == "VENDOR_TRIP_CANCELLED_WITH_DC").all()
+    assert len(log) == 1 and "DC #DC-77" in log[0].new_value and log[0].user_name == "real scm"
+    assert e.db.query(DcOutboundEvent).count() == 0                                # DC took it at once, nothing to retry
+    assert DcLinkService.to_dict(e.db, j)["cancellable_with_dc"] is False
+
+
+def test_a_dc_dispatched_to_the_vendor_but_not_received_can_still_be_cancelled(link):
+    e = link
+    i = plan(e, qty=10)
+    fulfilled(e, i)
+    dispatched(e, i, qty=10)
+    assert fresh(e, i).status == "AT_VENDOR"
+    j, _ = DcLinkService.cancel_with_dc(e.db, str(i.id), "changed mind", user=e.admin)
+    assert j.status == "CANCELLED" and wip(e, "F1").inproc_qty == 10
+
+
+def test_if_dc_software_refuses_oms_keeps_the_trip_exactly_as_it_was(link):
+    e = link
+    i = plan(e, qty=10)
+    fulfilled(e, i)
+    _dc_answers(e, 409, "DC is dispatched; only a DC that has not been dispatched can be removed.")
+    with refused(409, "not removed"):
+        DcLinkService.cancel_with_dc(e.db, str(i.id), "try", user=e.admin)
+    j = fresh(e, i)
+    assert j.status == "DC_CREATED" and j.cancel_reason is None and _t(e, i).status == "AT_VENDOR"
+    assert wip(e, "F1").inproc_qty == 0
+    assert e.db.query(DcOutboundEvent).count() == 0
+    assert e.db.query(AuditLog).filter(AuditLog.action == "VENDOR_TRIP_CANCELLED_WITH_DC").count() == 0
+    counted_once(e)
+
+
+def test_a_dc_outage_still_cancels_and_the_delete_is_retried(link):
+    e = link
+    i = plan(e, qty=10)
+    fulfilled(e, i)
+    e.dc_down = True
+    j, _ = DcLinkService.cancel_with_dc(e.db, str(i.id), "vendor closed", user=e.admin)
+    assert j.status == "CANCELLED" and _t(e, i).status == "CANCELLED"
+    pend = e.db.query(DcOutboundEvent).filter(DcOutboundEvent.status == "PENDING").all()
+    assert [p.event_type for p in pend] == ["cancel-dc"]
+    assert json.loads(pend[0].payload)["path"] == "/api/integrations/oms/cancel-dc"
+    assert json.loads(pend[0].payload)["body"]["reason"] == "vendor closed"
+    e.dc_down = False
+    assert DcLinkService.retry_outbound(e.db) == 1
+    assert to_dc(e, "cancel-dc")[-1]["body"]["event_id"] == pend[0].event_id
+    assert e.db.query(DcOutboundEvent).filter(DcOutboundEvent.status == "PENDING").count() == 0
+
+
+def test_nothing_received_is_the_only_time_a_dc_trip_can_be_cancelled(link):
+    e = link
+    k = plan(e, qty=2, stage="F1")
+    i = plan(e, qty=8)
+    land_at(e, i, "FI")                                                            # Store counted the 8 pieces
+    with refused(409, "cancelled only before anything is received"):
+        DcLinkService.cancel_with_dc(e.db, str(i.id), "too late", user=e.admin)
+    assert not to_dc(e, "cancel-dc")
+    with refused(409, "not created a DC"):
+        DcLinkService.cancel_with_dc(e.db, str(k.id), "no dc yet", user=e.admin)
+
+
+def test_a_reason_is_required_and_only_scm_or_admin_may_do_it(link):
+    e = link
+    i = plan(e, qty=10)
+    fulfilled(e, i)
+    with refused(400, "reason"):
+        DcLinkService.cancel_with_dc(e.db, str(i.id), "  ", user=e.admin)
+    for other in (e.scm, e.f1sup):                                                 # SP manager and gate supervisors may not
+        with refused(403):
+            DcLinkService.cancel_with_dc(e.db, str(i.id), "no right", user=other)
+    assert fresh(e, i).status == "DC_CREATED" and not to_dc(e, "cancel-dc")
+
+
+def test_http_cancel_of_a_dc_trip(client, link):
+    e = link
+    i = plan(e, qty=10)
+    fulfilled(e, i)
+    tid = str(i.trip_id)
+    r = client.post(f"/api/v1/vendor/trips/{tid}/cancel", json={"reason": "by hand"})   # e.scm is an SP manager: refused
+    assert r.status_code == 403 and fresh(e, i).status == "DC_CREATED"
+    app.dependency_overrides[get_current_user] = lambda: _scm(e)
+    assert client.post(f"/api/v1/vendor/trips/{tid}/cancel", json={"reason": "ab"}).status_code in (400, 422)
+    r = client.post(f"/api/v1/vendor/trips/{tid}/cancel", json={"reason": "Vendor cannot take it"})
+    assert r.status_code == 200 and r.json()["success"], r.text
+    j = fresh(e, i)
+    assert j.status == "CANCELLED" and to_dc(e, "cancel-dc")
+    counted_once(e)
+    # the intent route does the same for a second dispatch
+    k = plan(e, qty=3)
+    fulfilled(e, k, dc="DC-78")
+    r = client.post(f"/api/v1/vendor/intents/{k.id}/cancel-with-dc", json={"reason": "also cancelled"})
+    assert r.status_code == 200 and r.json()["status"] == "CANCELLED" and r.json()["cancellable_with_dc"] is False
+
+
+def test_trip_list_flags_trips_that_belong_to_a_live_dc_dispatch(link):
+    from app.services.vendor_service import VendorService
+    e = link
+    i = plan(e, qty=10)
+    fulfilled(e, i)
+    rows = VendorService.list_dispatches(e.db, status_filter="ALL", search=None, limit=50, offset=0)
+    assert [r["dc_linked"] for r in rows] == [True]
+    DcLinkService.cancel_with_dc(e.db, str(i.id), "gone", user=e.admin)
+    rows = VendorService.list_dispatches(e.db, status_filter="ALL", search=None, limit=50, offset=0)
+    assert [r["dc_linked"] for r in rows] == [False]

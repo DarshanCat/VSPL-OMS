@@ -29,6 +29,7 @@ import {
   receiveVendorDispatch,
   recordVendorTripReturn,
   cancelVendorTrip,
+  canCancelDcTrip,
   VendorDispatchItem,
   VendorSummary
 } from "@/lib/api";
@@ -487,13 +488,13 @@ export default function VendorTrackingPage() {
                               <PackageCheck className="h-3.5 w-3.5" />
                               <span>Receive to {item.source_state ? item.dispatch_stage : (item.target_return_stage || "FI")}</span>
                             </button>
-                            {item.source_state && item.status === "AT_VENDOR" && (item.received_qty || 0) === 0 && (
+                            {item.source_state && item.status === "AT_VENDOR" && (item.received_qty || 0) === 0 && (!item.dc_linked || canCancelDcTrip()) && (
                               <button
                                 onClick={() => { setCancelItem(item); setCancelReason(""); setModalError(""); }}
                                 className="ml-2 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 font-bold text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
                               >
                                 <X className="h-3 w-3" />
-                                <span>Cancel trip</span>
+                                <span>{item.dc_linked ? "Cancel trip & delete DC" : "Cancel trip"}</span>
                               </button>
                             )}
                             </>
@@ -520,6 +521,11 @@ export default function VendorTrackingPage() {
               <p className="text-xs text-zinc-500 mt-1 mb-4">
                 Nothing has come back yet, so the {cancelItem.dispatched_qty} pcs go back to {cancelItem.source_state === "UNPROCESSED" ? "unprocessed" : "completed"} stock at {cancelItem.dispatch_stage}.
               </p>
+              {cancelItem.dc_linked && (
+                <p className="text-xs font-bold text-rose-700 dark:text-rose-300 -mt-2 mb-4">
+                  This trip was made through DC Software. Cancelling it will also DELETE DC #{cancelItem.dc_number} there. If that DC has already been dispatched or received against, DC Software refuses and nothing changes.
+                </p>
+              )}
               {modalError && <div className="mb-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 font-semibold">{modalError}</div>}
               <form onSubmit={handleTripCancel} className="space-y-3">
                 <div>

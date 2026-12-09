@@ -46,6 +46,7 @@ from app.services.oms_integration_service import match_route_stage
 from app.services.vendor_trip_service import COMPLETED, UNPROCESSED, VendorTripService, _remaining, is_scm
 
 SERVICE_USER_EMAIL = "dc-integration@system.vspl"
+CANCEL_WITH_DC_ROLES = (UserRole.SCM, UserRole.ADMIN)
 PENDING_VENDOR = "Awaiting DC"                      # the trip's vendor until Stores create the DC
 _NO_RETURN_GATES = ("DISPATCH",)
 FINAL_MRB = ("APPROVED", "ADJUSTED", "REJECTED")
@@ -185,24 +186,33 @@ class DcLinkService:
 
     # ------------------------------------------------------------------------- outbound
     @staticmethod
-    def _post_dc(path: str, body: Dict[str, Any]) -> Optional[str]:
-        """POST to DC Software. Returns None on success, else a short error. Never raises."""
+    def _post_dc_ex(path: str, body: Dict[str, Any]) -> tuple:
+        """POST to DC Software. Returns (outcome, message): ("ok", None), ("refused", why) when DC Software answered with a
+        4xx (it looked at the request and said no), or ("unavailable", why) when it could not be reached or failed (5xx,
+        timeout, not configured). Never raises."""
         try:
             if not DcLinkService.outbound_configured():
-                return "DC_API_URL / DC_API_TOKEN are not configured."
+                return "unavailable", "DC_API_URL / DC_API_TOKEN are not configured."
             req = urllib.request.Request(
                 settings.DC_API_URL.rstrip("/") + path, data=json.dumps(body).encode("utf-8"), method="POST",
                 headers={"x-oms-token": settings.DC_API_TOKEN, "Content-Type": "application/json", "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=settings.DC_API_TIMEOUT_SECONDS) as resp:
-                return None if 200 <= resp.status < 300 else f"DC Software answered {resp.status}."
+                return ("ok", None) if 200 <= resp.status < 300 else ("unavailable", f"DC Software answered {resp.status}.")
         except urllib.error.HTTPError as e:
             try:
                 detail = json.loads(e.read().decode("utf-8")).get("error")
             except Exception:
                 detail = None
-            return f"DC Software answered {e.code}" + (f": {detail}" if detail else ".")
+            msg = f"DC Software answered {e.code}" + (f": {detail}" if detail else ".")
+            return ("refused" if 400 <= e.code < 500 else "unavailable"), msg
         except Exception as e:  # unreachable, timeout, bad config...
-            return f"Could not reach DC Software: {str(e)[:200]}"
+            return "unavailable", f"Could not reach DC Software: {str(e)[:200]}"
+
+    @staticmethod
+    def _post_dc(path: str, body: Dict[str, Any]) -> Optional[str]:
+        """POST to DC Software. Returns None on success, else a short error. Never raises."""
+        outcome, msg = DcLinkService._post_dc_ex(path, body)
+        return None if outcome == "ok" else msg
 
     @staticmethod
     def _payload(db: Session, intent: VendorDispatchIntent, action: str) -> Dict[str, Any]:
@@ -322,6 +332,71 @@ class DcLinkService:
         return i
 
     @staticmethod
+    def can_cancel_with_dc(user: Optional[User]) -> bool:
+        """Only SCM and Admin may cancel a trip whose DC exists (it deletes that DC in DC Software)."""
+        if user is None:
+            return False
+        return any(r in CANCEL_WITH_DC_ROLES for r in (user.role, getattr(user, "secondary_role", None)) if r is not None)
+
+    @staticmethod
+    def cancel_with_dc(db: Session, intent_id: str, reason: str, user: Optional[User] = None) -> tuple:
+        """SCM/Admin cancels a dispatch whose DC already exists, while nothing at all has been received.
+
+        Order of work (so nothing is left half-done):
+          1. every OMS check, with no change made;
+          2. ask DC Software to delete its DC. DC Software decides whether that is safe; if it says no (409 ...) the trip and
+             the dispatch stay exactly as they were and SCM sees DC Software's reason;
+          3. cancel the trip (the pieces go back to their gate), the dispatch and write the audit line in ONE commit.
+        If DC Software cannot be reached at step 2 the cancel still goes ahead and the delete request waits in the outbox
+        and is retried (a later refusal stays visible on the dispatch as an unsent message).
+        Returns (intent, trip_response)."""
+        DcLinkService.require_enabled()
+        if not DcLinkService.can_cancel_with_dc(user):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only SCM or Admin can cancel a trip that has a DC.")
+        why = (reason or "").strip()
+        if len(why) < 3:
+            raise _bad("A reason is required to cancel a trip that has a DC.")
+        i = DcLinkService.get(db, intent_id)
+        if i.status == "PLANNED":
+            raise _bad("DC Software has not created a DC for this dispatch yet; cancel it as a planned dispatch instead.", status.HTTP_409_CONFLICT)
+        if i.status not in ("DC_CREATED", "AT_VENDOR"):
+            raise _bad(f"This dispatch is {i.status.replace('_', ' ').lower()}; a trip with a DC can be cancelled only before anything is received.", status.HTTP_409_CONFLICT)
+        trip = DcLinkService._trip(db, i)
+        if (i.received_qty or 0) > 0 or (i.attributed_qty or 0) > 0 or trip is None or trip.status != "AT_VENDOR" \
+                or (trip.received_qty or 0) > 0 or (trip.scrap_qty or 0) > 0:
+            raise _bad("Pieces have already been received or scrapped on this trip, so it cannot be cancelled.", status.HTTP_409_CONFLICT)
+        if not i.dc_number:
+            raise _bad("This dispatch has no DC number yet.", status.HTTP_409_CONFLICT)
+        wo = db.query(WorkOrder).filter(WorkOrder.id == i.work_order_id).first()
+        who = user.full_name if user else "SCM"
+        dc_no = i.dc_number
+        body = {"intent_id": str(i.id), "dc_number": dc_no, "reason": why, "cancelled_by": who}
+
+        outcome, err = DcLinkService._post_dc_ex("/api/integrations/oms/cancel-dc", {**body, "event_id": str(uuid.uuid4())})
+        if outcome == "refused":
+            raise _bad(f"DC #{dc_no} was not removed and the trip is unchanged. {err}", status.HTTP_409_CONFLICT)
+
+        i.status = "CANCELLED"
+        i.cancelled_at = _now()
+        i.cancel_reason = why[:500]
+        db.add(AuditLog(user_id=user.id if user else None, user_name=who, action="VENDOR_TRIP_CANCELLED_WITH_DC",
+                        entity="WorkOrder", entity_id=wo.wo_number if wo else "",
+                        old_value=f"{i.qty} pcs at {i.vendor_name or 'vendor'} on DC #{dc_no}",
+                        new_value=f"Cancelled trip and removed DC #{dc_no}: {why}",
+                        details=("DC Software deleted the DC." if outcome == "ok"
+                                 else f"DC Software could not be reached ({err}); the DC delete is queued for retry.")))
+        if outcome != "ok":
+            DcLinkService._enqueue(db, i, "cancel-dc", "/api/integrations/oms/cancel-dc", body)
+        try:
+            # the pieces go back to the gate they left from; commits trip, dispatch, audit and outbox row together
+            resp = VendorTripService.cancel(db, str(trip.id), f"Cancelled with DC #{dc_no}: {why}", current_user=user)
+        except HTTPException:
+            db.rollback()
+            raise
+        db.refresh(i)
+        return i, resp
+
+    @staticmethod
     def close_short(db: Session, intent_id: str, reason: str, user: Optional[User] = None) -> VendorDispatchIntent:
         """SCM closes the pieces that never came back (short or lost) as scrap so the trip can finish."""
         DcLinkService.require_enabled()
@@ -367,6 +442,14 @@ class DcLinkService:
         return i
 
     @staticmethod
+    def intent_for_trip(db: Session, trip_id: str) -> Optional[VendorDispatchIntent]:
+        try:
+            return db.query(VendorDispatchIntent).filter(VendorDispatchIntent.trip_id == trip_id).first()
+        except Exception:
+            db.rollback()
+            return None
+
+    @staticmethod
     def refuse_manual_change(db: Session, trip_id: str, what: str) -> None:
         """A trip that belongs to a DC Software dispatch is received (and cancelled) through that dispatch, never by hand,
         or the count could be entered twice."""
@@ -377,7 +460,7 @@ class DcLinkService:
             return
         if i is not None and i.status != "CANCELLED":
             raise _bad(f"This trip belongs to a dispatch made through DC Software (DC #{i.dc_number or 'pending'}). "
-                       f"It is {'received when Store counts it in DC Software' if what == 'receive' else 'cancelled from the dispatch, before the DC is created'}.",
+                       f"It is {'received when Store counts it in DC Software' if what == 'receive' else 'cancelled by SCM or Admin from the dispatch (this removes the DC), and only while nothing has been received'}.",
                        status.HTTP_409_CONFLICT)
 
     @staticmethod
@@ -412,6 +495,9 @@ class DcLinkService:
             "reviewed_ok": i.reviewed_ok or 0, "reviewed_reject": i.reviewed_reject or 0, "reviewed_scrap": i.reviewed_scrap or 0,
             "missing_qty": _remaining(trip) if trip is not None and trip.status == "PARTIALLY_RECEIVED" else 0,
             "trip_status": trip.status if trip is not None else None,
+            "cancellable_with_dc": bool(i.status in ("DC_CREATED", "AT_VENDOR") and (i.received_qty or 0) == 0
+                                        and (i.attributed_qty or 0) == 0 and trip is not None and trip.status == "AT_VENDOR"
+                                        and (trip.received_qty or 0) == 0 and (trip.scrap_qty or 0) == 0),
             "planned_by_name": i.planned_by_name, "planned_at": _iso(i.planned_at),
             "dc_notified_at": _iso(i.dc_notified_at), "dc_notify_error": i.dc_notify_error,
             "outbound_error": next((e.last_error for e in unsent if e.last_error), None), "outbound_pending": len(unsent),

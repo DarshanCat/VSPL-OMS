@@ -132,6 +132,11 @@ def cancel_vendor_trip(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles(*SCM_ROLES))
 ):
-    """Cancel a trip that has nothing returned yet; its pieces go back to where they left from."""
+    """Cancel a trip that has nothing returned yet; its pieces go back to where they left from.
+
+    A trip made through DC Software is cancelled by SCM/Admin only, while nothing is received; that also removes its DC."""
+    intent = DcLinkService.intent_for_trip(db, trip_id)
+    if intent is not None and intent.status in ("DC_CREATED", "AT_VENDOR"):
+        return DcLinkService.cancel_with_dc(db, str(intent.id), payload.reason, user)[1]
     DcLinkService.refuse_manual_change(db, trip_id, "cancel")
     return VendorTripService.cancel(db, trip_id, payload.reason, current_user=user)

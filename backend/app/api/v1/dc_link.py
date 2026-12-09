@@ -92,6 +92,13 @@ def cancel_plan(intent_id: str, payload: CancelPlanRequest, db: Session = Depend
     return DcLinkService.to_dict(db, DcLinkService.cancel(db, intent_id, payload.reason, user))
 
 
+@router.post("/{intent_id}/cancel-with-dc")
+def cancel_trip_with_dc(intent_id: str, payload: CancelPlanRequest, db: Session = Depends(get_db), user: User = Depends(require_roles(*SCM_ROLES))):
+    """SCM/Admin cancels a trip whose DC exists (nothing received yet). DC Software deletes the DC; the pieces return to their gate."""
+    i, _ = DcLinkService.cancel_with_dc(db, intent_id, payload.reason, user)
+    return DcLinkService.to_dict(db, i)
+
+
 # --------------------------------------------------------------------------- DC Software -> OMS
 def require_dc_token(x_dc_token: Optional[str] = Header(None)) -> None:
     """Shared-secret header, checked in constant time. 503 while the link is off or has no token."""
