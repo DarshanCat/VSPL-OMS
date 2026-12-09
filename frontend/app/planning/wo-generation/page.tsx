@@ -43,7 +43,8 @@ import {
   updateOAR,
   getBSRStockForPart,
   allocateBSRStock,
-  BSRStockSummary
+  BSRStockSummary,
+  rmPartRoute
 } from "@/lib/api";
 
 function formatDate(dateStr?: string | null): string {
@@ -102,6 +103,31 @@ function WOGenerationContent() {
   const [targetDate, setTargetDate] = useState("");
   const [castingProcess, setCastingProcess] = useState<"CENTRIFUGAL" | "CONTINUOUS">("CENTRIFUGAL");
   const [routeStages, setRouteStages] = useState<string[]>(DEFAULT_STAGES);
+  // Where the route came from: the Routing Master (automatic), a note saying why it could not, or hand-edited ("manual").
+  const [routeSource, setRouteSource] = useState<{ kind: "master" | "none" | "manual"; text: string }>({ kind: "none", text: "" });
+
+  const fetchRouteFromMaster = useCallback(async (oar: { part_number?: string; customer_part_number?: string | null }) => {
+    const keys = [oar.part_number, oar.customer_part_number].filter((k, i, a): k is string => !!k && a.indexOf(k) === i);
+    setRouteStages(DEFAULT_STAGES);
+    setRouteSource({ kind: "none", text: "Looking up the Routing Master…" });
+    try {
+      for (const k of keys) {
+        const r = await rmPartRoute(k);
+        if (r.codes_found === 0) continue;
+        if (r.families.length === 0) { setRouteSource({ kind: "none", text: `Routing Master has ${k} but no family is mapped to it. Standard route used; tick the stages by hand.` }); return; }
+        if (r.families.length > 1) { setRouteSource({ kind: "none", text: `${k} maps to ${r.families.length} families (${r.families.map((f) => f.family_code).join(", ")}). Standard route used; pick the stages by hand.` }); return; }
+        const f = r.families[0];
+        if (!f.usable_as_oms_route || !f.oms_route?.length) { setRouteSource({ kind: "none", text: `Family ${f.family_code} ${f.name} (${f.gate_path || "no gates"}) cannot be used directly as an OMS route${f.route_issues?.length ? `: ${f.route_issues[0]}` : ""}. Standard route used; pick the stages by hand.` }); return; }
+        setRouteStages(f.oms_route);
+        setCastingProcess(f.oms_route.includes("F1") ? "CENTRIFUGAL" : "CONTINUOUS");
+        setRouteSource({ kind: "master", text: `From Routing Master: family ${f.family_code} ${f.name} (${f.gate_path}).` });
+        return;
+      }
+      setRouteSource({ kind: "none", text: "This part is not in the Routing Master. Standard route used; pick the stages by hand." });
+    } catch {
+      setRouteSource({ kind: "none", text: "Routing Master not available. Standard route used; pick the stages by hand." });
+    }
+  }, []);
   const [remarks, setRemarks] = useState("Planned by Production Planning department.");
 
   // Divide Quantity State
@@ -238,6 +264,7 @@ function WOGenerationContent() {
 
   const handleSelectOar = (oar: OARListItem) => {
     setSelectedOar(oar);
+    fetchRouteFromMaster(oar);
     const initialQty = oar.remaining_qty > 0 ? oar.remaining_qty : 0;
     setWoQty(initialQty || "");
     setManualQtys([String(Math.ceil((initialQty || 10) / 2)), String(Math.floor((initialQty || 10) / 2))]);
@@ -334,6 +361,7 @@ function WOGenerationContent() {
   };
 
   const handleToggleStage = (stage: string) => {
+    setRouteSource((r) => ({ kind: "manual", text: r.kind === "master" ? `${r.text} Edited by hand.` : "Route set by hand." }));
     if (routeStages.includes(stage)) {
       if (routeStages.length === 1) return;
       setRouteStages(routeStages.filter((s) => s !== stage));
@@ -353,6 +381,11 @@ function WOGenerationContent() {
 
   const mergedOarList = oars.filter((o) => mergeSelections[o.order_id] !== undefined);
   const mergeAnchor = mergedOarList[0] || null;
+  const mergeAnchorPart = mergeAnchor?.part_number;
+  useEffect(() => {
+    if (generationMode === "merge" && mergeAnchor) fetchRouteFromMaster(mergeAnchor);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [generationMode, mergeAnchorPart]);
   const mergeTotalQty = mergedOarList.reduce((sum, o) => sum + (Number(mergeSelections[o.order_id]) || 0), 0);
   const compatibleUnselectedOars = mergeAnchor
     ? oars.filter(
@@ -1272,6 +1305,7 @@ function WOGenerationContent() {
                     <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
                       Production Route Stages (Click to toggle stages this merged WO will move through):
                     </label>
+                    {routeSource.text && <span className="basis-full text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">{routeSource.text}</span>}
                     <span className="text-[11px] font-mono text-purple-700 dark:text-purple-300 font-bold">
                       Route: {routeStages.join(" → ")}
                     </span>
@@ -1789,6 +1823,7 @@ function WOGenerationContent() {
                 <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300 block mb-1.5">
                   Production Route Stages
                 </label>
+                {routeSource.text && <div className={`text-[11px] font-semibold rounded-lg px-2.5 py-1.5 mb-1.5 ${routeSource.kind === "master" ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300" : routeSource.kind === "manual" ? "bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300" : "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300"}`}>{routeSource.text}</div>}
                 <div className="flex flex-wrap gap-2">
                   {DEFAULT_STAGES.map((stg) => {
                     const active = routeStages.includes(stg);

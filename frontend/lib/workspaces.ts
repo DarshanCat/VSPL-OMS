@@ -86,7 +86,7 @@ export function resolveWorkspace(roles: (string | null | undefined)[]): Workspac
       label: "Sales",
       home: "/orders/list",
       hrefs: [
-        "/packing", "/bsr", "/dispatch", "/tracking/part", "/accounts/invoices",
+        "/packing", "/bsr", "/dispatch", "/tracking/part", "/accounts/invoices", "/planning/routing-master",
         "/masters/customers", "/masters/parts", "/masters/pos", "/masters/schedules",
         "/orders/intake", "/orders/list", "/quality/nc",
       ],

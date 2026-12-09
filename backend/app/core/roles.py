@@ -194,3 +194,7 @@ WO_EDIT_ROLES = (UserRole.ADMIN, UserRole.PLANNER)
 
 # Dispatch Center dashboard / daily and monthly reports: everyone who can see invoices, plus the Production Manager
 DISPATCH_REPORT_ROLES = INVOICE_VIEW_ROLES + (UserRole.PRODUCTION_MANAGER,)
+
+# Routing Master (information only): who can read it, and who can load / change it
+ROUTING_MASTER_VIEW_ROLES = (UserRole.ADMIN, UserRole.PLANNER, UserRole.CEO, UserRole.ENGINEERING, UserRole.PRODUCTION_MANAGER, UserRole.SALES)
+ROUTING_MASTER_EDIT_ROLES = (UserRole.ADMIN, UserRole.PLANNER, UserRole.ENGINEERING)

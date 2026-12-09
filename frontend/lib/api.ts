@@ -3317,3 +3317,58 @@ export async function getDispatchReport(from: string, to: string): Promise<Dispa
 export async function downloadDispatchReportXlsx(from: string, to: string): Promise<void> {
   await downloadFile(`/api/v1/reports/export/dispatch-center-xlsx?from_date=${from}&to_date=${to}`, `Dispatch_Center_Report_${from}_${to}.xlsx`);
 }
+
+// Routing Master (information only)
+export interface RMFamily {
+  family_code: string; name: string; gate_path?: string | null; stage_count: number; gates: string[]; oms_route: string[] | null;
+  usable_as_oms_route: boolean; route_issues: string[]; parts: number;
+  gate_rows?: { seq: number; gate: string; occurrence: number; closing_stage?: string | null; closing_seq?: number | null }[];
+  stages?: { seq: number; stage_code: string; stage: string; gate_seq: number; gate: string }[];
+}
+export interface RMImport {
+  id: string; file_name?: string | null; status: string; uploaded_by?: string | null; uploaded_at?: string | null; errors: number; warnings: number;
+  rows: Record<string, number>; mapping_status: Record<string, number>; auto_map_preview?: Record<string, number>;
+  auto_mapped?: { total: number; suggestions: { mapped: Record<string, number>; total: number }; customer_pattern: { strong: number; weaker: number; total: number; no_data_left: number } } | null; can_apply: boolean; applied_at?: string | null; applied_by?: string | null;
+  issues?: { level: string; sheet?: string | null; row?: number | null; key?: string | null; message: string }[];
+}
+export interface RMSummary {
+  loaded: boolean; gates: number; stages: number; families: number; family_stages: number; parts: number; exceptions: number;
+  mapping_status: Record<string, number>; how_mapped: Record<string, number>; last_import?: RMImport | null;
+}
+export interface RMPart {
+  part_code: string; internal_id?: string | null; customer?: string | null; customer_part_number?: string | null; tool_assembly_code?: string | null;
+  part_status?: string | null; family_code?: string | null; family?: string | null; suggested_family?: string | null; suggestion_basis?: string | null;
+  confidence?: string | null; mapping_status: string; in_oms_part_master: boolean; mapped_by?: string | null; how: string;
+}
+export const rmSummary = async (): Promise<RMSummary> => (await api.get("/api/v1/routing-master/summary")).data;
+export const rmFamilies = async (): Promise<RMFamily[]> => (await api.get("/api/v1/routing-master/families")).data;
+export const rmFamily = async (code: string): Promise<RMFamily> => (await api.get(`/api/v1/routing-master/families/${encodeURIComponent(code)}`)).data;
+export const rmGates = async (): Promise<{ code: string; name: string; standard_order: number; oms_stage?: string | null; stages: number; family_routes: number }[]> => (await api.get("/api/v1/routing-master/gates")).data;
+export interface RMStage {
+  stage_code: string; name: string; used_in_routes: boolean; special_process: boolean; closes_gate?: string | null;
+  family_routes: number; gate?: string | null; gates: { gate: string; family_routes: number }[]; mixed_gates: boolean;
+}
+export const rmStages = async (q?: string, gate?: string): Promise<RMStage[]> =>
+  (await api.get("/api/v1/routing-master/stages", { params: { q: q || undefined, gate: gate || undefined } })).data;
+export const rmParts = async (p: { q?: string; mapping_status?: string; family_code?: string; how?: string; offset?: number }): Promise<{ total: number; rows: RMPart[] }> =>
+  (await api.get("/api/v1/routing-master/parts", { params: { ...p, limit: 50 } })).data;
+export const rmMapPart = async (partCode: string, familyCode: string) => (await api.patch(`/api/v1/routing-master/parts/${encodeURIComponent(partCode)}`, { family_code: familyCode })).data;
+export const rmExceptions = async (): Promise<{ type: string; key?: string | null; detail?: string | null; action_needed?: string | null }[]> => (await api.get("/api/v1/routing-master/exceptions")).data;
+export const rmImports = async (): Promise<RMImport[]> => (await api.get("/api/v1/routing-master/imports")).data;
+export async function rmUpload(file: File): Promise<RMImport> {
+  const fd = new FormData(); fd.append("file", file);
+  return (await api.post("/api/v1/routing-master/imports", fd)).data;
+}
+export const rmApply = async (id: string): Promise<RMImport> => (await api.post(`/api/v1/routing-master/imports/${id}/apply`)).data;
+export const rmDiscard = async (id: string): Promise<RMImport> => (await api.delete(`/api/v1/routing-master/imports/${id}`)).data;
+export const rmUndo = async (id: string): Promise<RMImport> => (await api.post(`/api/v1/routing-master/imports/${id}/undo`)).data;
+
+export const rmAutoMap = async (levels: string[]): Promise<{ total: number; suggestions: { mapped: Record<string, number>; total: number }; customer_pattern: { strong: number; weaker: number; total: number; no_data_left: number } }> =>
+  (await api.post("/api/v1/routing-master/auto-map", { levels })).data;
+export const rmOpenCount = async (q?: string, mapping_status?: string): Promise<number> =>
+  (await api.get("/api/v1/routing-master/parts/open-count", { params: { q: q || undefined, mapping_status: mapping_status || undefined } })).data.count;
+export const rmBulkMap = async (b: { family_code: string; q?: string; mapping_status?: string; expected_count: number }) =>
+  (await api.post("/api/v1/routing-master/parts/bulk-map", b)).data;
+
+export interface RMPartRoute { part: string; codes_found: number; unmapped_codes: string[]; ambiguous: boolean; families: (RMFamily & { part_codes: string[] })[]; }
+export const rmPartRoute = async (part: string): Promise<RMPartRoute> => (await api.get("/api/v1/routing-master/part-route", { params: { part } })).data;

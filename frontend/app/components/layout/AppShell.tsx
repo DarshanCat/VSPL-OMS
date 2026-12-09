@@ -315,6 +315,13 @@ const NAV_GROUPS: NavGroup[] = [
         badge: "Search",
       },
       {
+        name: "Routing Master",
+        href: "/planning/routing-master",
+        icon: <Route className="h-4 w-4 text-indigo-500" />,
+        roles: ["admin", "planner", "ceo", "engineering", "production_manager", "sales"],
+        badge: "New",
+      },
+      {
         name: "Edit Work Order",
         href: "/planning/wo-edit",
         icon: <PencilLine className="h-4 w-4 text-blue-500" />,
