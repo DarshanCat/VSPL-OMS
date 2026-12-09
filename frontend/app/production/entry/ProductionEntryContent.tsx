@@ -974,7 +974,7 @@ export function ProductionEntryContent() {
 
             {/* WO Context & Metadata Strip */}
             <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 shadow-sm">
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-4 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-8 gap-4 text-xs">
                 <div>
                   <span className="text-zinc-400 text-[10px] uppercase font-bold">Work Order</span>
                   <p className="font-mono font-extrabold text-zinc-900 dark:text-zinc-50 text-sm">{woData.wo_number}</p>
@@ -1025,6 +1025,26 @@ export function ProductionEntryContent() {
                       : (woData.status || "").toUpperCase()}
                   </p>
                 </div>
+                {woData.last_dc_number && (
+                  <div>
+                    <span className="text-zinc-400 text-[10px] uppercase font-bold">Last DC</span>
+                    {woData.last_dc_url ? (
+                      <a
+                        href={woData.last_dc_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono font-bold text-indigo-600 dark:text-indigo-400 text-sm hover:underline inline-flex items-center gap-1"
+                        title="Open this DC in DC Software"
+                      >
+                        {woData.last_dc_number}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    ) : (
+                      <p className="font-mono font-bold text-zinc-900 dark:text-zinc-100 text-sm">{woData.last_dc_number}</p>
+                    )}
+                    <p className="text-[10px] text-zinc-500">Vendor/Job-work DC</p>
+                  </div>
+                )}
               </div>
 
               {/* Dynamic WO Route Visualization */}

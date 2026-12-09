@@ -727,6 +727,17 @@ class WorkOrderService:
             if _active_intent and _active_intent.dc_id and settings.DC_API_URL:
                 active_vendor_dc_url = f"{settings.DC_API_URL.rstrip('/')}/dcs/{_active_intent.dc_id}"
 
+        last_dc_number = None
+        last_dc_url = None
+        from app.models.dc_intent import VendorDispatchIntent
+        _last_dc_intent = db.query(VendorDispatchIntent).filter(
+            VendorDispatchIntent.work_order_id == wo.id,
+            VendorDispatchIntent.dc_id.isnot(None),
+        ).order_by(VendorDispatchIntent.created_at.desc()).first()
+        if _last_dc_intent and settings.DC_API_URL:
+            last_dc_number = _last_dc_intent.dc_number
+            last_dc_url = f"{settings.DC_API_URL.rstrip('/')}/dcs/{_last_dc_intent.dc_id}"
+
         movable_from_stage = None
         movable_to_stage = None
         movable_wip_qty = 0
