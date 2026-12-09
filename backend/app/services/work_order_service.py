@@ -916,7 +916,9 @@ class WorkOrderService:
             active_vendor_dc=active_vendor_dc,
             active_vendor_dc_url=active_vendor_dc_url,
             active_vendor_qty=active_vendor_qty,
-            active_vendor_stage=active_vendor_stage
+            active_vendor_stage=active_vendor_stage,
+            last_dc_number=last_dc_number,
+            last_dc_url=last_dc_url
         )
 
     @staticmethod
