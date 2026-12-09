@@ -174,6 +174,10 @@ class WorkOrderTrackingDetail(BaseModel):
     active_vendor_dc_url: Optional[str] = None
     active_vendor_qty: Optional[int] = 0
     active_vendor_stage: Optional[str] = None
+    # Most recent vendor-dispatch intent for this WO that has a real DC Software DC behind it,
+    # regardless of whether material is currently at vendor right now.
+    last_dc_number: Optional[str] = None
+    last_dc_url: Optional[str] = None
 
 class OARWorkOrderSummary(BaseModel):
     wo_id: str
