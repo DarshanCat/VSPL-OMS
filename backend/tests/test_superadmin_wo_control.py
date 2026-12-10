@@ -186,3 +186,30 @@ def test_payment_blocks_moving_back_unless_removal_is_chosen(db):
     r = _do(db, "place", target="F2", force_payments=True)
     assert db.query(Dispatch).count() == 0 and db.query(InvoicePayment).count() == 0
     assert any("removed together" in n for n in r["notes"])
+
+
+def test_changing_quantity_keeps_the_work_order_at_its_stage(db):
+    _do(db, "place", target="FI")
+    _do(db, "set_quantity", new_qty=120)            # up: the extra pieces stay at FI, not back at F1
+    st = svc.state(db, "WO-1")
+    assert st["quantity"] == 120 and st["current_stage"] == "FI"
+    assert (_stage(db, "FI")["ent"], _stage(db, "FI")["inproc"]) == (120, 120)
+    assert (_stage(db, "F1")["ent"], _stage(db, "F1")["ok"], _stage(db, "F1")["inproc"]) == (120, 120, 0)
+    assert _stage(db, "F2")["ok"] == 120
+    _do(db, "set_quantity", new_qty=95)             # down: still all at FI
+    st = svc.state(db, "WO-1")
+    assert st["current_stage"] == "FI" and _stage(db, "FI")["inproc"] == 95 and _stage(db, "F1")["inproc"] == 0
+
+
+def test_changing_quantity_keeps_a_bsr_work_order_in_bsr(db):
+    _do(db, "place", target="BSR_READY")
+    _do(db, "set_quantity", new_qty=130)
+    st = svc.state(db, "WO-1")
+    assert st["status"] == "ready" and st["packing"]["ready"] == 130 and st["packing"]["dispatched"] == 0
+    assert _stage(db, "F1")["inproc"] == 0
+
+
+def test_a_work_order_still_at_f1_behaves_as_before(db):
+    _do(db, "set_quantity", new_qty=120)
+    st = svc.state(db, "WO-1")
+    assert st["current_stage"] == "F1" and _stage(db, "F1")["inproc"] == 120

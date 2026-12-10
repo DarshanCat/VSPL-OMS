@@ -403,6 +403,32 @@ def _verify(db: Session, wo: WorkOrder, plan: Dict[str, Any]) -> None:
                    ". Tell me the work order number and I will look at it.", status.HTTP_409_CONFLICT)
 
 
+def _stay_target(before: Dict[str, Any]) -> Optional[str]:
+    """Where the whole work order sits now, when it sits at exactly one stage; None when the pieces are spread out.
+
+    A quantity correction must keep the pieces where they are (e.g. all at FI), not send the difference back to F1.
+    Spread-out work orders (several stages, vendor pieces, dispatches) keep the older behaviour."""
+    if before.get("dispatches") or before.get("dispatched_qty"):
+        return None
+    if any((t.get("at_vendor") or 0) > 0 for t in before.get("vendor_trips", [])):
+        return None
+    held = [s for s in before["stages"] if (s["inproc"] or 0) + (s["onhand"] or 0) > 0]
+    if len(held) != 1:
+        return None
+    s = held[0]
+    if s["stage"].upper() == "DISPATCH":
+        return None
+    if (s["inproc"] or 0) + (s["onhand"] or 0) + sum(x["rejected"] or 0 for x in before["stages"]) != before["quantity"]:
+        return None
+    if _is_packing(s["stage"]):
+        pk = before.get("packing")
+        if pk and (pk["ready"] or 0) > 0 and (pk["pending"] or 0) == 0 and (pk["packed"] or 0) > 0:
+            return BSR_READY
+        if pk and (pk["packed"] or 0) > 0:
+            return None               # partly packed: not a single clean position
+    return s["stage"]
+
+
 def apply(db: Session, wo_number: str, action: str, reason: str, expected_version: str, actor: User,
           new_qty: Optional[int] = None, target: Optional[str] = None, dry_run: bool = False,
           allocations: Optional[Dict[str, int]] = None, force_payments: bool = False) -> Dict[str, Any]:
@@ -421,7 +447,13 @@ def apply(db: Session, wo_number: str, action: str, reason: str, expected_versio
         if action == "set_quantity":
             if new_qty is None or int(new_qty) == wo.physical_wo_qty:
                 raise _bad("Enter a new quantity different from the current one.")
+            stay = _stay_target(before)
             _set_quantity(db, wo, int(new_qty), notes, allocations)
+            if stay:
+                # the whole work order was at one stage: keep it there with the new quantity (not back at F1)
+                db.flush()
+                plan = _place(db, wo, stay, actor, notes)
+                notes.append(f"Kept the work order at {'BSR (ready for dispatch)' if stay == BSR_READY else stay}")
         else:
             if not target:
                 raise _bad("Choose the stage to place the work order at.")
