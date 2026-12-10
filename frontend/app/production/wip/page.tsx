@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/app/components/layout/AppShell";
 import { Badge, getRAGVariant } from "@/app/components/ui/Badge";
-import { getWIPMatrix, API_BASE } from "@/lib/api";
+import { getWIPMatrix, downloadFile } from "@/lib/api";
 
 export default function WIPMatrixPage() {
   const [wipData, setWipData] = useState<any>(null);
@@ -21,6 +21,19 @@ export default function WIPMatrixPage() {
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState("ALL");
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+
+  // A plain link cannot send the sign-in token, so the server refused it. Download through the API client instead.
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      await downloadFile("/api/v1/reports/export/wip-csv", "vspl_smes_wip_report.csv");
+    } catch {
+      setError("Could not download the WIP report. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -68,14 +81,15 @@ export default function WIPMatrixPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <a
-              href={`${API_BASE}/api/v1/reports/export/wip-csv`}
-              download
+            <button
+              type="button"
+              onClick={exportCsv}
+              disabled={exporting}
               className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3.5 py-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors shadow-sm"
             >
               <Download className="h-3.5 w-3.5 text-blue-600" />
-              <span>Export WIP CSV</span>
-            </a>
+              <span>{exporting ? "Preparing..." : "Export WIP CSV"}</span>
+            </button>
             <button
               onClick={loadData}
               disabled={loading}

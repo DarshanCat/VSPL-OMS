@@ -33,7 +33,7 @@ FLOOR_STAGES = ("F1", "F2", "F3", "SP", "FI")
 OPEN_INTENT = ("PLANNED", "DC_CREATED")
 ACTIVE_TRIP = ("AT_VENDOR", "PARTIALLY_RECEIVED")
 DUE_SOON_DAYS = 7
-MAX_PARTS = 25
+MAX_PARTS = 1000   # a short name such as "wdb" must find every part that contains it; this only guards against an empty-ish search
 
 
 def _norm(stage: Optional[str]) -> str:

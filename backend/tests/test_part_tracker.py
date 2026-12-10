@@ -176,3 +176,22 @@ def test_everyone_else_is_blocked(db, data, role):
         assert _client(db, role).get("/api/v1/tracking/part", params={"q": "ACM7"}).status_code == 403
     finally:
         app.dependency_overrides.clear()
+
+
+def test_a_short_name_finds_every_part_that_contains_it(db):
+    """Typing just "wdb" must list every WDB part and its work orders, not only the first few parts."""
+    cust = Customer(name="WDB Customer", customer_code="WDB")
+    db.add(cust)
+    db.flush()
+    for n in range(1, 41):
+        p = Part(part_number=f"WDB{n}")
+        db.add(p)
+        db.flush()
+        o = Order(customer_id=cust.id, part_id=p.id, customer_po=f"PO{n}", po_qty=10, status=OrderStatus.ACCEPT, oar_number=f"OAR-W{n}")
+        db.add(o)
+        db.flush()
+        mk_wo(db, o, f"WO-W{n}", 10, stage="F1", wips={"F1": (10, 0)})
+    db.commit()
+    res = search_part(db, "wdb", today=TODAY)
+    assert len(res["parts"]) == 40
+    assert len({r["wo_number"] for r in res["rows"]}) == 40
