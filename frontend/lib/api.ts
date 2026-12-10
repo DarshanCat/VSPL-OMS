@@ -2795,6 +2795,10 @@ export interface SalesStatusItem {
   total_qty?: number;                             // PO line / schedule quantity
   oar_done_qty?: number;                          // pieces of it already in OARs
   oar_status?: string;                            // "Done" | "Partly (x of y pcs)" | "Not done"
+  oar_number?: string;                            // the OAR number for accepted orders, "" for PO lines / schedules
+  oar_done?: boolean;                             // true when the row is an accepted order (OAR)
+  overdue?: boolean;                              // delivery date has passed
+  line_no?: number | null;                        // position of the line within its PO
   price_target?: PriceTarget | null;
   ref: string;
   customer: string;
@@ -2813,6 +2817,14 @@ export interface CustomerTotal {
   allocated_qty: number;     // pieces already in an accepted order (OAR)
   unallocated_qty: number;   // pieces with no OAR yet
 }
+export interface OarBucket { count: number; qty: number; value: number; overdue_count: number; overdue_value: number; pct_value?: number }
+export interface CustomerOarRow {
+  customer: string;
+  total: OarBucket;       // every open line of the customer
+  done: OarBucket;        // accepted orders (OARs) still to dispatch
+  not_done: OarBucket;    // PO lines / schedules whose pieces have no OAR yet
+  oar_count: number;      // distinct OARs done
+}
 export interface SalesOrderStatus {
   as_of: string;
   buckets: SalesStatusBucket[];
@@ -2825,6 +2837,7 @@ export interface SalesOrderStatus {
   no_price_count: number;
   customer?: string | null;                       // the one customer the report is limited to
   customers?: CustomerTotal[];   // every customer with open orders
+  oar_by_customer?: { rows: CustomerOarRow[]; total: CustomerOarRow };
   items: SalesStatusItem[];
 }
 

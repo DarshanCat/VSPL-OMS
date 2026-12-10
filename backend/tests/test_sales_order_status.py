@@ -165,9 +165,9 @@ def test_customer_filter_and_one_sheet_per_customer(env):
     ws = load_workbook(io.BytesIO(svc.export_report(env.db, today=today, customer="Cust")))["Details"]
     assert ws.max_row == 2
     wb = load_workbook(io.BytesIO(svc.export_by_customer(env.db, today=today)))
-    assert wb.sheetnames[0] == "Summary" and len(wb.sheetnames) == 3
+    assert wb.sheetnames[:2] == ["Summary", "All open lines"] and len(wb.sheetnames) == 4
     assert "Other Co" in " ".join(wb.sheetnames).replace("Other CoLtd", "Other Co")   # unsafe sheet characters are dropped
-    assert wb["Summary"].max_row == 6
+    assert wb["Summary"].max_row == 7                      # header on row 4, two customers, then the all-customers total
 
 
 def test_oar_flow_shows_generated_delivered_and_still_to_deliver(env):
@@ -191,3 +191,61 @@ def test_oar_flow_shows_generated_delivered_and_still_to_deliver(env):
     env.db.commit()
     rep = svc.build_report(env.db, today=date(2026, 11, 26))
     assert rep["oar_flow"]["delivered"]["qty"] == 100 and rep["oar_flow"]["to_deliver"]["qty"] == other and rep["total"]["count"] == 1
+
+
+def test_bda_oar_breakdown_per_customer_and_excel(env):
+    """OAR done = accepted order still to dispatch; OAR pending = PO line / schedule pieces without an OAR. Same split as the OAR column."""
+    from app.models.order import Customer
+    today = date(2026, 11, 26)
+    other = Customer(name="Beta Ltd", customer_code="C2")
+    env.db.add(other)
+    env.db.commit()
+    _po(env, "PO-1", 100, 10.0, date(2026, 11, 1))                      # overdue line; 60 pcs go into an OAR, 40 stay on the line
+    _order(env, "PO-1", 60, date(2026, 12, 20), ref="OAR-1")
+    _po(env, "PO-2", 50, 20.0, date(2026, 12, 30))                      # no OAR at all
+    p3 = POMaster(po_number="PO-3", customer_id=other.id)
+    env.db.add(p3)
+    env.db.flush()
+    env.db.add(POLine(po_id=p3.id, part_id=env.part.id, po_qty=10, unit_price=100.0, line_total=1000.0, required_date=date(2026, 12, 1)))
+    env.db.commit()
+    rep = svc.build_report(env.db, today=today)
+    rows = {r["customer"]: r for r in rep["oar_by_customer"]["rows"]}
+    c = rows["Cust"]
+    assert c["done"] == {"count": 1, "qty": 60, "value": 600.0, "overdue_count": 0, "overdue_value": 0.0, "pct_value": c["done"]["pct_value"]}
+    # not done: 40 pcs left on PO-1 (400, overdue) + 50 pcs of PO-2 (1000)
+    assert (c["not_done"]["count"], c["not_done"]["qty"], c["not_done"]["value"]) == (2, 90, 1400.0)
+    assert (c["not_done"]["overdue_count"], c["not_done"]["overdue_value"]) == (1, 400.0)
+    assert c["total"]["value"] == 2000.0 and c["done"]["pct_value"] == 30.0 and c["not_done"]["pct_value"] == 70.0
+    assert c["oar_count"] == 1
+    b = rows["Beta Ltd"]
+    assert b["done"]["count"] == 0 and b["not_done"]["pct_value"] == 100.0 and b["not_done"]["value"] == 1000.0
+    t = rep["oar_by_customer"]["total"]
+    assert t["total"]["value"] == 3000.0 and t["done"]["value"] == 600.0 and t["not_done"]["value"] == 2400.0
+    assert t["done"]["pct_value"] + t["not_done"]["pct_value"] == 100.0
+    # totals agree with the existing OAR cards
+    assert t["done"]["value"] == rep["oar"]["done"]["value"] and t["not_done"]["value"] == rep["oar"]["not_done"]["value"]
+    # the detail rows carry the drill-down fields
+    done = [i for i in rep["items"] if i["oar_done"]]
+    assert [i["oar_number"] for i in done] == ["OAR-1"] and done[0]["oar_status"] == "Done"
+    nd = [i for i in rep["items"] if not i["oar_done"] and i["customer"] == "Cust"]
+    assert {i["po"]: (i["overdue"], i["oar_status"], i["oar_number"], i["line_no"]) for i in nd} == {
+        "PO-1": (True, "Partly (60 of 100 pcs)", "", 1), "PO-2": (False, "Not done", "", 1)}
+    # the source filter and the customer filter carry through
+    assert svc.build_report(env.db, ["OAR"], today)["oar_by_customer"]["total"]["not_done"]["count"] == 0
+    assert [r["customer"] for r in svc.build_report(env.db, today=today, customer="beta ltd")["oar_by_customer"]["rows"]] == ["Beta Ltd"]
+    # Excel: same numbers as the screen
+    wb = load_workbook(io.BytesIO(svc.export_by_customer(env.db, today=today)))
+    sm = wb["Summary"]
+    hdr = [x.value for x in sm[4]]
+    assert hdr[4] == "OARs done (orders)" and hdr[7] == "OAR pending (lines)"
+    cust = next(r for r in sm.iter_rows(min_row=5, values_only=True) if r[0] == "Cust")
+    assert cust[3:10] == (2000.0, 1, 600.0, 0.3, 2, 1400.0, 0.7)
+    tot = [x.value for x in sm[sm.max_row]]
+    assert tot[0] == "All customers" and tot[3] == 3000.0 and tot[5] == 600.0 and tot[8] == 2400.0
+    det = wb["All open lines"]
+    assert det.max_row == 1 + len(rep["items"])
+    dh = [x.value for x in det[1]]
+    assert dh[:3] == ["Customer", "PO", "PO line"] and "OAR No." in dh and "Overdue" in dh
+    rows_x = list(det.iter_rows(min_row=2, values_only=True))
+    assert any(r[9] == "OAR-1" and r[10] == "Done" for r in rows_x)
+    assert any(r[1] == "PO-1" and r[11] == "Overdue" and r[10].startswith("Partly") for r in rows_x)
