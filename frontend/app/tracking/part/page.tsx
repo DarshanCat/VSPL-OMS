@@ -63,7 +63,7 @@ export default function PartTrackerPage() {
 function Inner() {
   const sp = useSearchParams();
   const [q, setQ] = useState(sp.get("q") || "");
-  const [includeClosed, setIncludeClosed] = useState(false);
+  const [includeClosed, setIncludeClosed] = useState(true);
     const [data, setData] = useState<PartTrackerResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -106,7 +106,7 @@ function Inner() {
 
   useEffect(() => {
     const initial = sp.get("q");
-    if (initial) run(initial, false);
+    if (initial) run(initial, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
