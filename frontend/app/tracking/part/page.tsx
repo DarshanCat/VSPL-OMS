@@ -194,7 +194,23 @@ function Inner() {
           </div>
           {data && data.parts.length > 0 && (
             <div className={`mt-2 text-[12px] ${MUTED}`}>
-              <b className={strong}>{data.parts.slice(0, 4).map((p) => p.part_number).join(", ")}{data.parts.length > 4 ? ` +${data.parts.length - 4} more` : ""}</b>
+              {data.parts.length > 4 && (
+                <div className="mb-1">
+                  <b className={strong}>{data.parts.length} matching parts</b> — {data.rows.length} work order{data.rows.length === 1 ? "" : "s"}. Parts in grey have no work order{includeClosed ? "" : " (open)"}.
+                </div>
+              )}
+              <div className="flex flex-wrap gap-1">
+                {data.parts.map((p) => {
+                  const n = data.rows.filter((r) => r.part_number === p.part_number).length;
+                  return (
+                    <button key={p.id} type="button" onClick={() => { setQ(p.part_number); run(p.part_number, includeClosed); }}
+                      title={n ? `${n} work order${n === 1 ? "" : "s"}` : "No work order"}
+                      className={`rounded border px-1.5 py-0.5 text-[11px] font-bold ${n ? "border-indigo-300 text-indigo-700 dark:border-indigo-500/40 dark:text-indigo-300" : "border-zinc-200 text-zinc-400 dark:border-zinc-700"}`}>
+                      {p.part_number}{n ? ` · ${n}` : ""}
+                    </button>
+                  );
+                })}
+              </div>
               {data.parts.length === 1 && data.parts[0].description ? ` — ${data.parts[0].description}` : ""}
               {data.parts.length === 1 && data.parts[0].grade ? ` · ${data.parts[0].grade}` : ""}
             </div>
