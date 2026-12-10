@@ -25,7 +25,8 @@ from app.models.dispatch import Dispatch
 from app.models.packing import PackingRecord, PackingTransaction
 from app.models.production_movement import ProductionMovement, StageWIP
 from app.models.user import User
-from app.models.vendor import VendorDispatch
+from app.models.vendor import VendorDispatch, VendorTripReturn
+from app.models.dc_intent import VendorDispatchIntent
 from app.models.work_order import WORoute, WorkOrder, WOStatus, WorkOrderOARAllocation
 from app.services.oms_integration_service import OMSIntegrationService
 
@@ -269,6 +270,35 @@ def _set_quantity(db: Session, wo: WorkOrder, new_qty: int, notes: List[str], al
                     a.allocated_qty = target[k]
 
 
+def _auto_receive(db: Session, wo: WorkOrder, tr: VendorDispatch, rem: int, dest: str, actor: User, notes: List[str]) -> None:
+    """The work order is placed beyond the gate an open vendor trip left from: close the trip in OMS (pieces are back, good) and
+    close its DC request, so nobody has to receive them somewhere else first. DC Software is not contacted."""
+    now = datetime.now()
+    tr.received_qty = (tr.received_qty or 0) + rem
+    tr.status = "RECEIVED"
+    tr.received_at = now
+    tr.received_stage = tr.dispatch_stage
+    tr.remarks = f"{tr.remarks or ''} | Received in OMS by super admin (work order placed at {dest})".strip(" |")
+    db.add(VendorTripReturn(trip_id=tr.id, good_qty=rem, scrap_qty=0, decision="MOVED_ON",
+                            destination_stage=(dest if dest != tr.dispatch_stage else None),
+                            remarks="Super admin: work order placed beyond the vendor gate", received_by=actor.id))
+    intent = db.query(VendorDispatchIntent).filter(VendorDispatchIntent.trip_id == tr.id).first()
+    if intent is not None and intent.status not in ("APPROVED", "CANCELLED"):
+        intent.status = "APPROVED"
+        intent.received_qty = (intent.received_qty or 0) + rem
+        intent.received_at = intent.received_at or now
+        intent.security_in_at = intent.security_in_at or now
+        intent.mrb_applicable = False
+        intent.approved_at = now
+        intent.approved_by = actor.id
+        intent.approved_by_name = actor.full_name or actor.email
+    db.add(AuditLog(user_id=actor.id, user_name=actor.full_name or actor.email, action="VENDOR_TRIP_RECEIVED_BY_SUPERADMIN",
+                    entity="WorkOrder", entity_id=wo.wo_number, old_value=f"{rem} pcs at vendor (DC #{tr.dc_number})",
+                    new_value=f"Received in OMS, placed at {dest}",
+                    details="Closed in OMS only. The DC document in DC Software is not updated automatically."))
+    notes.append(f"{rem} pieces at vendor (DC {tr.dc_number}) received in OMS and placed at {dest}; the DC itself in DC Software is not changed")
+
+
 def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str], force_payments: bool = False) -> Dict[str, Any]:
     routes = _routes(db, wo)
     names = [r.stage for r in routes]
@@ -292,6 +322,7 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
     # pieces that are out at a vendor stay at the vendor, held at the stage they left from
     vunp = {s: 0 for s in names}     # sent unprocessed: entered the stage but not worked
     vcomp = {s: 0 for s in names}    # sent after the stage's work: passed the stage but not yet moved on
+    auto_receive = []                # open trips from an earlier gate: received in OMS because the work order is placed beyond them
     trips = db.query(VendorDispatch).filter(VendorDispatch.work_order_id == wo.id, VendorDispatch.status.in_(OPEN_TRIP)).all()
     for tr in trips:
         rem = _at_vendor(tr)
@@ -301,9 +332,13 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
             raise _bad(f"DC {tr.dc_number} is an earlier-style vendor record ({rem} pieces at the vendor). Receive or cancel it in Vendor Tracking first.")
         if tr.dispatch_stage not in names:
             raise _bad(f"Pieces are at a vendor from '{tr.dispatch_stage}', which is not on this route.")
-        if names.index(tr.dispatch_stage) > t:
+        si = names.index(tr.dispatch_stage)
+        if si > t:
             raise _bad(f"{rem} pieces are at a vendor from {tr.dispatch_stage}, which is after {target}. Receive them first, or choose "
                        f"{tr.dispatch_stage} or a later stage.", 409)
+        if si < t:
+            auto_receive.append((tr, rem))          # the work order is placed beyond the vendor's gate: the pieces are back
+            continue
         (vcomp if tr.source_state == "COMPLETED" else vunp)[tr.dispatch_stage] += rem
         notes.append(f"{rem} pieces at vendor (DC {tr.dc_number}) stay at the vendor")
     v_total = sum(vunp.values()) + sum(vcomp.values())
@@ -330,6 +365,8 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
     if dispatched or (pr is not None and (pr.dispatched_qty or 0) > 0):
         _reverse_dispatches(db, wo, actor, notes, force_payments)
 
+    for tr, rem in auto_receive:
+        _auto_receive(db, wo, tr, rem, names[t] if not bsr else names[pk], actor, notes)
     before = {s: (wips[s].ent_qty, wips[s].ok_qty, wips[s].rejected_qty) for s in names}
     for i, s in enumerate(names):
         w = wips[s]
@@ -444,20 +481,22 @@ def apply(db: Session, wo_number: str, action: str, reason: str, expected_versio
             raise _bad("This work order changed after you opened it. Reload it and try again.", status.HTTP_409_CONFLICT)
         notes: List[str] = []
         plan = None
-        if action == "set_quantity":
-            if new_qty is None or int(new_qty) == wo.physical_wo_qty:
-                raise _bad("Enter a new quantity different from the current one.")
-            stay = _stay_target(before)
+        qty_changing = new_qty is not None and int(new_qty) != wo.physical_wo_qty
+        if action == "set_quantity" and not qty_changing and not target:
+            raise _bad("Enter a new quantity different from the current one.")
+        if action == "place" and not target:
+            raise _bad("Choose the stage to place the work order at.")
+        stay = None
+        if qty_changing:
+            stay = None if target else _stay_target(before)
             _set_quantity(db, wo, int(new_qty), notes, allocations)
+            db.flush()
+        dest = target or stay
+        if dest:
+            # a quantity change keeps the work order where it is; a chosen stage can be combined with it
+            plan = _place(db, wo, dest, actor, notes, force_payments)
             if stay:
-                # the whole work order was at one stage: keep it there with the new quantity (not back at F1)
-                db.flush()
-                plan = _place(db, wo, stay, actor, notes)
                 notes.append(f"Kept the work order at {'BSR (ready for dispatch)' if stay == BSR_READY else stay}")
-        else:
-            if not target:
-                raise _bad("Choose the stage to place the work order at.")
-            plan = _place(db, wo, target, actor, notes, force_payments)
         db.flush()
         OMSIntegrationService.recompute_work_order(db, wo)
         db.flush()
@@ -470,6 +509,8 @@ def apply(db: Session, wo_number: str, action: str, reason: str, expected_versio
             for f in ("ent", "ok", "inproc", "onhand", "rejected"):
                 if b[f] != a[f]:
                     changes[f"{b['stage']}.{f}"] = {"from": b[f], "to": a[f]}
+        if before["vendor_trips"] != after["vendor_trips"]:
+            changes["vendor_trips"] = {"from": before["vendor_trips"], "to": after["vendor_trips"]}
         if before["dispatches"] != after["dispatches"]:
             changes["dispatches"] = {"from": before["dispatches"], "to": after["dispatches"]}
         if (before["packing"] or {}) != (after["packing"] or {}):

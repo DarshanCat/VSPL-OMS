@@ -114,7 +114,7 @@ def test_merged_work_order_quantity_follows_the_oars(db):
     assert svc.state(db, "WO-1")["current_stage"] == "FI"
 
 
-def test_pieces_at_a_vendor_stay_there_when_the_rest_are_placed(db):
+def _trip_wo(db):
     wo = db.query(WorkOrder).first()
     f1 = db.query(StageWIP).filter(StageWIP.stage == "F1").first()
     f1.ok_qty, f1.inproc_qty = 100, 0
@@ -123,11 +123,32 @@ def test_pieces_at_a_vendor_stay_there_when_the_rest_are_placed(db):
     db.add(VendorDispatch(work_order_id=wo.id, dispatch_stage="F2", source_state="UNPROCESSED", vendor_name="V", dc_number="DC-9",
                           dispatched_qty=100, received_qty=40, scrap_qty=0, status="PARTIALLY_RECEIVED"))
     db.commit()
-    _do(db, "place", target="FI")                   # 40 back in house go to FI, 60 stay at the vendor
+
+
+def test_placing_beyond_the_vendor_gate_receives_the_pieces_in_oms(db):
+    _trip_wo(db)
+    _do(db, "place", target="FI")                   # FI is after F2: the 60 still at the vendor are received in OMS
     f2, fi = _stage(db, "F2"), _stage(db, "FI")
-    assert fi["inproc"] == 40 and fi["ent"] == 40
-    assert (f2["ent"], f2["ok"], f2["inproc"], f2["onhand"]) == (100, 40, 0, 0)
+    assert fi["inproc"] == 100 and fi["ent"] == 100
+    assert (f2["ent"], f2["ok"], f2["inproc"], f2["onhand"]) == (100, 100, 0, 0)
+    trip = svc.state(db, "WO-1")["vendor_trips"][0]
+    assert trip["status"] == "RECEIVED" and trip["at_vendor"] == 0 and trip["received"] == 100
+
+
+def test_pieces_stay_at_the_vendor_when_placed_at_the_vendor_gate(db):
+    _trip_wo(db)
+    _do(db, "place", target="F2")                   # same gate the trip left from: the pieces are still out
     assert svc.state(db, "WO-1")["vendor_trips"][0]["at_vendor"] == 60
+    assert _stage(db, "F2")["ent"] == 100
+
+
+def test_quantity_and_stage_can_be_changed_together(db):
+    _do(db, "set_quantity", new_qty=120, target="FI")
+    st = svc.state(db, "WO-1")
+    assert st["quantity"] == 120 and st["current_stage"] == "FI" and _stage(db, "FI")["inproc"] == 120
+    _do(db, "place", target="F2", new_qty=90)       # same thing from the other side
+    st = svc.state(db, "WO-1")
+    assert st["quantity"] == 90 and st["current_stage"] == "F2" and _stage(db, "F2")["inproc"] == 90
 
 
 def test_preview_changes_nothing_and_stale_version_refused(db):
