@@ -50,6 +50,7 @@ CANCEL_WITH_DC_ROLES = (UserRole.SCM, UserRole.ADMIN)
 PENDING_VENDOR = "Awaiting DC"                      # the trip's vendor until Stores create the DC
 _NO_RETURN_GATES = ("DISPATCH",)
 FINAL_MRB = ("APPROVED", "ADJUSTED", "REJECTED")
+EDITOR_RECEIPT = "data-editor-receipt"                 # outbound event: super admin Data Editor closed / corrected a DC trip
 
 
 def _bad(detail: str, code: int = status.HTTP_400_BAD_REQUEST) -> HTTPException:
@@ -265,6 +266,53 @@ class DcLinkService:
         return ev
 
     @staticmethod
+    def queue_editor_receipt(db: Session, intent: VendorDispatchIntent, counted_qty: int, actor: User, reason: str,
+                             source: str, wo_number: str) -> DcOutboundEvent:
+        """The Data Editor says `counted_qty` pieces (cumulative) came back from the vendor on this intent's DC. Queued in the
+        caller's transaction (so it exists only if the OMS change commits) and sent after the commit with send_editor_events.
+        A DC Software outage or refusal never rolls back or blocks the OMS change."""
+        return DcLinkService._enqueue(db, intent, EDITOR_RECEIPT, "/api/integrations/oms/data-editor-receipt", {
+            "intent_id": str(intent.id), "dc_number": intent.dc_number, "wo_number": wo_number, "counted_qty": int(counted_qty),
+            "applied_by": actor.full_name or actor.email, "reason": (reason or "")[:500], "source": source, "applied_at": _iso(_now())})
+
+    @staticmethod
+    def send_editor_events(db: Session, intent_ids) -> None:
+        """After the OMS change committed: try to deliver. Never raises."""
+        try:
+            for iid in intent_ids:
+                DcLinkService.retry_outbound(db, iid)
+        except Exception:
+            db.rollback()
+
+    @staticmethod
+    def editor_sync_for_wo(db: Session, work_order_id) -> List[Dict[str, Any]]:
+        """What happened to the Data Editor messages of a work order's DCs (shown to the admin): SENT, PENDING (waiting for DC
+        Software) or REFUSED (with DC Software's reason)."""
+        out = []
+        rows = (db.query(DcOutboundEvent, VendorDispatchIntent).join(VendorDispatchIntent, VendorDispatchIntent.id == DcOutboundEvent.intent_id)
+                .filter(VendorDispatchIntent.work_order_id == work_order_id, DcOutboundEvent.event_type == EDITOR_RECEIPT)
+                .order_by(DcOutboundEvent.created_at.desc()).limit(20).all())
+        for ev, it in rows:
+            body = json.loads(ev.payload).get("body", {})
+            out.append({"event_id": ev.event_id, "dc_number": it.dc_number, "counted_qty": body.get("counted_qty"), "status": ev.status,
+                        "error": ev.last_error, "attempts": ev.attempts, "created_at": _iso(ev.created_at), "sent_at": _iso(ev.sent_at)})
+        return out
+
+    @staticmethod
+    def resend_editor_event(db: Session, event_id: str) -> DcOutboundEvent:
+        """Admin: send a REFUSED / PENDING Data Editor message again (after DC Software was fixed)."""
+        ev = db.query(DcOutboundEvent).filter(DcOutboundEvent.event_id == event_id, DcOutboundEvent.event_type == EDITOR_RECEIPT).first()
+        if ev is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found.")
+        if ev.status == "SENT":
+            return ev
+        ev.status = "PENDING"
+        db.commit()
+        DcLinkService.retry_outbound(db, ev.intent_id)
+        db.refresh(ev)
+        return ev
+
+    @staticmethod
     def retry_outbound(db: Session, only_intent=None) -> int:
         """Send every queued message, oldest first. A dispatch's messages go in order: if one fails, its later ones wait.
         Returns how many were sent."""
@@ -276,13 +324,17 @@ class DcLinkService:
             if ev.intent_id in blocked:
                 continue
             data = json.loads(ev.payload)
-            err = DcLinkService._post_dc(data["path"], data["body"])
+            outcome, err = DcLinkService._post_dc_ex(data["path"], data["body"])
             ev.attempts = (ev.attempts or 0) + 1
-            if err is None:
+            if outcome == "ok":
                 ev.status, ev.sent_at, ev.last_error = "SENT", _now(), None
                 sent += 1
+            elif outcome == "refused" and ev.event_type == EDITOR_RECEIPT:
+                # DC Software looked and said no (cancelled DC, already beyond Store...). Retrying cannot change that, so the
+                # reason is kept for the admin and the message stops; it never blocks the dispatch's other messages.
+                ev.status, ev.last_error = "REFUSED", (err or "")[:500]
             else:
-                ev.last_error = err[:500]
+                ev.last_error = (err or "")[:500]
                 blocked.add(ev.intent_id)
         try:
             db.commit()
@@ -678,6 +730,11 @@ class DcLinkService:
             details=f"Store counted {sent + extra} pcs against {sent} sent; the extra {extra} pcs were added to the work order. Order/PO quantity unchanged."))
 
     @staticmethod
+    def _closed_by_editor(db: Session, i: VendorDispatchIntent) -> bool:
+        """True when the Data Editor (not a Store count) closed this dispatch's trip."""
+        return db.query(DcOutboundEvent.id).filter(DcOutboundEvent.intent_id == i.id, DcOutboundEvent.event_type == EDITOR_RECEIPT).first() is not None
+
+    @staticmethod
     def on_returned(db: Session, event_id: str, intent_id: str, dc_number: str, good_qty: int, rejected_qty: int,
                     scrap_qty: int, received_at: Optional[str], inward_dc_number: Optional[str]) -> Dict[str, Any]:
         """Store entry: the pieces it counted land at the gate chosen at Send, and the trip closes. SCM enters nothing."""
@@ -686,6 +743,12 @@ class DcLinkService:
         if DcLinkService._seen(db, event_id):
             return DcLinkService._reply(i, True)
         if i.status not in ("AT_VENDOR", "SECURITY_IN", "RECEIVED"):
+            if DcLinkService._closed_by_editor(db, i):
+                # The admin already closed this trip in the Data Editor: these pieces are in OMS once. Accept the DC's count,
+                # change nothing (no double counting), so DC Software marks its message as delivered and stops retrying.
+                DcLinkService._remember(db, event_id, "returns", i)
+                db.commit()
+                return {**DcLinkService._reply(i), "already_received_in_oms": True}
             raise _bad(f"This dispatch is {i.status}; nothing can be received yet.", status.HTTP_409_CONFLICT)
         trip = DcLinkService._trip(db, i)
         if trip is None:
