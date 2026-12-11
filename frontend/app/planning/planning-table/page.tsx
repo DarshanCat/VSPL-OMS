@@ -13,9 +13,10 @@ import { fmtDay, fmtDayYear, gateTone, GateTone, PlanStatusChip, STATUS_LABEL, T
 // page and saves through the same plan endpoint (with a reason), so nothing new is stored.
 
 const DAY_W = 36;            // px per day
-const MIN_BAR = 46;          // a bar is never narrower than its label
+const MIN_BAR = 30;          // narrowest bar (its label shrinks to fit)
+const LANE_H = 24;
 const LEFT_W = 400;          // px of the fixed order columns
-const ROW_H = 56;            // two lanes: neighbouring gates that share a day sit one above the other
+const ROW_MIN = 44;
 
 const BAR: Record<GateTone, string> = {
   done: "bg-emerald-500 border-emerald-700 text-white",
@@ -28,6 +29,22 @@ const BAR: Record<GateTone, string> = {
 
 const toDay = (iso: string) => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86400000);
 const fromDay = (n: number) => new Date(n * 86400000);
+// Gates that would overlap on the day scale go on separate lanes, so every bar stays visible.
+function layoutGates(gates: PlanGate[]) {
+  const edges: number[] = [];
+  const out = gates.map((g, idx) => {
+    const end = g.planned_end ? toDay(g.planned_end) : null;
+    if (end === null) return { g, idx, show: false as const };
+    const start = g.planned_start ? toDay(g.planned_start) : end;
+    const left = (Math.min(start, end));
+    const width = Math.max((Math.abs(end - start) + 1) * DAY_W, MIN_BAR);
+    let lane = edges.findIndex((e) => e <= left * DAY_W - 1);
+    if (lane < 0) { lane = edges.length; edges.push(0); }
+    edges[lane] = left * DAY_W + width;
+    return { g, idx, show: true as const, left, width, lane };
+  });
+  return { bars: out, height: Math.max(ROW_MIN, Math.max(edges.length, 1) * LANE_H + 12) };
+}
 const iso = (n: number) => fromDay(n).toISOString().slice(0, 10);
 
 interface Block { setup: SetupDetail["setup"]; wos: PlanWorkOrder[] }
@@ -237,8 +254,8 @@ export default function PlanningTablePage() {
                     <div style={{ width: gridW }} />
                   </div>
 
-                  {b.wos.map((w) => (
-                    <div key={w.wo_number} className="flex border-b border-zinc-100 dark:border-zinc-800/60 hover:bg-zinc-50/60 dark:hover:bg-zinc-800/20" style={{ height: ROW_H }}>
+                  {b.wos.map((w) => { const lay = layoutGates(w.gates); return (
+                    <div key={w.wo_number} className="flex border-b border-zinc-100 dark:border-zinc-800/60 hover:bg-zinc-50/60 dark:hover:bg-zinc-800/20" style={{ height: lay.height }}>
                       <div className="sticky left-0 z-10 flex items-center bg-white dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-800 text-xs" style={{ width: LEFT_W, minWidth: LEFT_W }}>
                         <div className="w-[120px] px-3 font-mono font-extrabold text-zinc-900 dark:text-zinc-100 truncate" title={w.wo_number}>{w.wo_number}</div>
                         <div className="flex-1 px-2 truncate text-zinc-600 dark:text-zinc-300" title={`${w.part_number || ""} ${w.part_name || ""}`}>{w.part_number || "—"}</div>
@@ -250,24 +267,22 @@ export default function PlanningTablePage() {
                         <div className="absolute top-0 bottom-0 w-0.5 bg-red-500/70 z-[1]" style={{ left: x(today) + DAY_W / 2 }} />
                         {/* commitment flag */}
                         {w.commitment_date && (
-                          <div className="absolute z-[3]" style={{ left: x(toDay(w.commitment_date)) + DAY_W / 2 - 6, top: ROW_H / 2 - 6 }}
+                          <div className="absolute z-[3]" style={{ left: x(toDay(w.commitment_date)) + DAY_W / 2 - 6, top: 2 }}
                             title={`Commitment ${fmtDay(w.commitment_date)}`}>
                             <div className="h-3 w-3 rotate-45 bg-violet-600 border border-white dark:border-zinc-900" />
                           </div>
                         )}
-                        {w.gates.map((g, gi) => {
-                          const end = g.planned_end ? toDay(g.planned_end) : null;
-                          if (end === null) return null;
-                          const start = g.planned_start ? toDay(g.planned_start) : end;
-                          const left = x(Math.min(start, end));
-                          const width = Math.max((Math.abs(end - start) + 1) * DAY_W, MIN_BAR);
+                        {lay.bars.map((bar) => {
+                          if (!bar.show) return null;
+                          const { g } = bar;
                           const tone = gateTone(g);
+                          const small = bar.width < 40 ? "text-[7px] px-0" : bar.width < 62 ? "text-[8.5px] px-0.5" : "text-[10px] px-1";
                           return (
                             <button key={g.stage} type="button"
                               onClick={() => setEdit({ wo: w, gate: g, closed: b.setup.status === "CLOSED" })}
                               title={`${g.stage}: ${fmtDay(g.planned_start)} to ${fmtDay(g.planned_end)} · ${TONE_LABEL[tone]}${g.flag === "LATE" ? ` +${g.days_late}d` : ""}`}
-                              className={`absolute z-[2] h-[22px] rounded border text-[10px] font-extrabold leading-none flex items-center justify-center overflow-hidden whitespace-nowrap shadow-sm hover:brightness-95 ${BAR[tone]}`}
-                              style={{ left: left + 1, width: width - 2, top: gi % 2 === 0 ? 5 : ROW_H / 2 + 1 }}>
+                              className={`absolute z-[2] rounded border font-extrabold leading-none flex items-center justify-center overflow-hidden whitespace-nowrap shadow-sm hover:brightness-95 ${small} ${BAR[tone]}`}
+                              style={{ left: x(bar.left) + 1, width: bar.width - 2, height: LANE_H - 3, top: 6 + bar.lane * LANE_H }}>
                               {g.stage}
                             </button>
                           );
@@ -277,7 +292,7 @@ export default function PlanningTablePage() {
                         )}
                       </div>
                     </div>
-                  ))}
+                  ); })}
                 </div>
               ))}
             </div>
