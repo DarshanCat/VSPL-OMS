@@ -231,3 +231,28 @@ def test_mrb_can_correct_only_the_defect_and_the_rejection_record_follows(db_ses
     from app.models.nc import NCRecord
     nc = db_session.query(NCRecord).filter(NCRecord.work_order_id == wo.id, NCRecord.stage == "F1").one()
     assert (nc.qty, nc.defect_code) == (5, "DEF-SAND-CUT")
+
+
+def test_mrb_cannot_change_the_quantity_the_floor_entered(db_session):
+    intake = OperationsService.create_order_intake(db_session, OrderIntakeCreate(
+        customer_code="CUST-QTY", customer_name="Qty Customer", customer_po="PO-MRB-QTY", part_number="BRZ-QTY-1", po_quantity=100))
+    wo_num = OperationsService.create_work_order(db_session, WorkOrderCreatePayload(oar_number=intake.oar_number, physical_wo_qty=50)).wo_number
+    wo = db_session.query(WorkOrder).filter(WorkOrder.wo_number == wo_num).first()
+    ProductionService.record_stage_production(db_session, RecordStageProductionRequest(
+        wo_number=wo_num, stage="F1", good_qty=20, rejected_quantity=10, defect_code="DEF-BLOWHOLE", operator_name="Operator Suresh"))
+    mrb = db_session.query(MRBReview).filter(MRBReview.work_order_id == wo.id).first()
+    planner = User(full_name="Planner", email="planner.qty@vspl.com", role=UserRole.PLANNER, hashed_password="x")
+    db_session.add(planner)
+    db_session.flush()
+    for ok, rej in ((30, 10), (20, 5), (35, 0)):          # more, fewer, or just different from the 30 entered
+        for action in ("ADJUST", "APPROVE"):
+            with pytest.raises(HTTPException) as e:
+                MRBService.process_review_decision(db_session, review_id=mrb.mrb_number, req=MRBReviewDecisionRequest(
+                    action=action, verified_ok_qty=ok, verified_reject_qty=rej, disposition="SCRAP"), current_user=planner)
+            assert e.value.status_code == 400 and "30" in e.value.detail
+    wip = db_session.query(StageWIP).filter(StageWIP.work_order_id == wo.id, StageWIP.stage == "F1").one()
+    assert (wip.ok_qty, wip.rejected_qty) == (20, 10)       # nothing was added or removed
+    MRBService.process_review_decision(db_session, review_id=mrb.mrb_number, req=MRBReviewDecisionRequest(
+        action="ADJUST", verified_ok_qty=25, verified_reject_qty=5, disposition="SCRAP"), current_user=planner)   # re-splitting 30 is fine
+    db_session.refresh(wip)
+    assert (wip.ok_qty, wip.rejected_qty) == (25, 5)

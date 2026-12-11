@@ -353,6 +353,17 @@ class MRBService:
         prior_ok = review.verified_ok_qty if review.verified_ok_qty is not None else review.reported_ok_qty
         prior_rej = review.verified_reject_qty if review.verified_reject_qty is not None else review.reported_reject_qty
 
+        # MRB re-splits what the floor entered between OK and rejected; it never changes the quantity itself.
+        # (Raising the total used to add pieces that were never produced, e.g. counting vendor pieces twice.)
+        entered = (review.reported_ok_qty or 0) + (review.reported_reject_qty or 0)
+        if new_ok + new_rej != entered:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(f"MRB can only move pieces between OK and Rejected. The floor entered {entered} pieces "
+                        f"({review.reported_ok_qty} OK + {review.reported_reject_qty} rejected), so OK + Rejected must stay {entered}; "
+                        f"you entered {new_ok} + {new_rej} = {new_ok + new_rej}.")
+            )
+
         diff_ok = new_ok - prior_ok
         diff_rej = new_rej - prior_rej
 
