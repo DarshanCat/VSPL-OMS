@@ -71,3 +71,19 @@ def test_closed_work_orders_are_left_out_unless_asked_for(env):
     mkwo(env, "WO-C", planned=_plan(1), commitment=d(30), status=WOStatus.CLOSED)
     assert [r["wo_number"] for r in svc.build(env.db, "Cust")["rows"]] == ["WO-O"]
     assert len(svc.build(env.db, "Cust", include_closed=True)["rows"]) == 2
+
+
+def test_filter_by_part_and_by_free_text(env):
+    other = Part(part_number="P-2", description="CC-C37-200230")
+    env.db.add(other)
+    env.db.commit()
+    mkwo(env, "WO-P1", planned=_plan(1), commitment=d(30))
+    w2 = mkwo(env, "WO-P2", planned=_plan(1), commitment=d(30))
+    w2.order.part_id = other.id
+    env.db.commit()
+    rep = svc.build(env.db, "Cust")
+    assert rep["parts"] == ["P-1", "P-2"] and rep["count"] == 2
+    assert [r["wo_number"] for r in svc.build(env.db, "Cust", part="p-2")["rows"]] == ["WO-P2"]
+    assert [r["wo_number"] for r in svc.build(env.db, "Cust", q="c37 200230")["rows"]] == ["WO-P2"]      # customer part code
+    assert [r["wo_number"] for r in svc.build(env.db, "Cust", q="oar-wo-p1")["rows"]] == ["WO-P1"]
+    assert svc.build(env.db, "Cust", part="P-1")["parts"] == ["P-1", "P-2"]                                 # the picker keeps every part

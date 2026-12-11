@@ -19,6 +19,10 @@ export default function CustomerSchedulePage() {
   const [open, setOpen] = useState(false);
   const [customer, setCustomer] = useState("");
   const [includeClosed, setIncludeClosed] = useState(false);
+  const [part, setPart] = useState("");
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [allParts, setAllParts] = useState<string[]>([]);
   const [data, setData] = useState<CustomerSchedule | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -28,12 +32,15 @@ export default function CustomerSchedulePage() {
 
   useEffect(() => { getCustomerScheduleCustomers(includeClosed).then(setCustomers).catch(() => setError("Could not load customers.")); }, [includeClosed]);
 
+  useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 300); return () => clearTimeout(t); }, [search]);
+  useEffect(() => { setPart(""); setSearch(""); setAllParts([]); }, [customer, includeClosed]);
+
   const load = (c = customer) => {
     if (!c) return;
     setLoading(true); setError("");
-    getCustomerSchedule(c, includeClosed).then(setData).catch((e) => setError(errText(e, "Could not load the schedule."))).finally(() => setLoading(false));
+    getCustomerSchedule(c, includeClosed, part, debounced).then((d) => { setData(d); if (!part && !debounced) setAllParts(d.parts || []); }).catch((e) => setError(errText(e, "Could not load the schedule."))).finally(() => setLoading(false));
   };
-  useEffect(() => { if (customer) load(customer); /* eslint-disable-next-line */ }, [customer, includeClosed]);
+  useEffect(() => { if (customer) load(customer); /* eslint-disable-next-line */ }, [customer, includeClosed, part, debounced]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -64,7 +71,7 @@ export default function CustomerSchedulePage() {
           </div>
           {data && (
             <div className="no-print flex gap-2">
-              <button onClick={() => downloadCustomerScheduleExcel(customer, includeClosed)} className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"><Download className="h-3.5 w-3.5" /> Download Excel</button>
+              <button onClick={() => downloadCustomerScheduleExcel(customer, includeClosed, part, debounced)} className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white"><Download className="h-3.5 w-3.5" /> Download Excel</button>
               <button onClick={() => window.print()} className="flex items-center gap-1.5 rounded-xl border border-zinc-300 px-3 py-2 text-xs font-bold dark:border-zinc-700"><Printer className="h-3.5 w-3.5" /> Print</button>
             </div>
           )}
@@ -86,6 +93,15 @@ export default function CustomerSchedulePage() {
               </ul>
             )}
           </div>
+          <select value={part} onChange={(e) => setPart(e.target.value)} disabled={!customer} className="max-w-[16rem] rounded-xl border border-zinc-300 bg-transparent px-2 py-2 text-sm dark:border-zinc-700" title="Filter by internal part number">
+            <option value="">All parts{allParts.length ? ` (${allParts.length})` : ""}</option>
+            {(allParts.length ? allParts : data?.parts || []).map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+          <div className="relative w-72">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-zinc-400" />
+            <input disabled={!customer} className="w-full rounded-xl border border-zinc-300 bg-transparent py-2 pl-8 pr-2 text-sm dark:border-zinc-700" placeholder="Part no., customer part, WO, OAR or PO…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          {(part || search) && <button type="button" onClick={() => { setPart(""); setSearch(""); }} className="text-xs font-bold text-blue-600">Clear filters</button>}
           <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={includeClosed} onChange={(e) => setIncludeClosed(e.target.checked)} /> Include dispatched / closed</label>
         </div>
 
@@ -98,7 +114,7 @@ export default function CustomerSchedulePage() {
           <>
             <div className="flex flex-wrap gap-4 text-xs">
               <span className="font-bold">{data.customer}</span>
-              <span>{data.count} work orders</span>
+              <span>{data.count} work orders{part || debounced ? " (filtered)" : ""}</span>
               <span className={data.late_count ? "font-bold text-rose-600" : "text-emerald-600"}>{data.late_count ? `${data.late_count} planned to finish after the promised date` : "all planned within the promised date"}</span>
               <span className="text-zinc-500">As of {dmy(data.as_of)} · P = planned finish, A = actual finish · click a P date to change it</span>
             </div>
@@ -106,7 +122,7 @@ export default function CustomerSchedulePage() {
               <table className="w-full min-w-[1100px] text-xs">
                 <thead>
                   <tr className="bg-amber-400/90 text-zinc-900">
-                    <th rowSpan={2} className="p-2 text-left">OAR / PO</th><th rowSpan={2} className="p-2 text-left">WO</th><th rowSpan={2} className="p-2 text-left">Part</th>
+                    <th rowSpan={2} className="p-2 text-left">OAR / PO</th><th rowSpan={2} className="p-2 text-left">WO</th><th rowSpan={2} className="p-2 text-left">Internal part no. / customer part</th>
                     <th rowSpan={2} className="p-2 text-right">Qty</th>
                     {stages.map((s) => <th key={s} colSpan={2} className="border-l border-amber-500/40 p-1.5 text-center">{s}</th>)}
                     <th rowSpan={2} className="border-l border-amber-500/40 p-2 text-center">Committed delivery</th>

@@ -68,7 +68,17 @@ def customers(db: Session, include_closed: bool = False) -> List[Dict]:
     return [{"customer": c, "work_orders": n} for c, n in sorted(count.items(), key=lambda x: x[0].lower())]
 
 
-def build(db: Session, customer: str, include_closed: bool = False, today: Optional[date] = None) -> Dict:
+def _matches(r: Dict, part: Optional[str], q: Optional[str]) -> bool:
+    if part and (r["part_number"] or "").strip().lower() != part.strip().lower():
+        return False
+    if q:
+        hay = " ".join([r["part_number"], r["description"], r["wo_number"], r["customer_po"] or "", " ".join(r["oar_numbers"])]).lower()
+        return all(t in hay for t in q.lower().split())
+    return True
+
+
+def build(db: Session, customer: str, include_closed: bool = False, today: Optional[date] = None,
+          part: Optional[str] = None, q: Optional[str] = None) -> Dict:
     today = today or date.today()
     want = (customer or "").strip().lower()
     wos = [w for w in _wos(db, include_closed) if _customer_of(w).strip().lower() == want]
@@ -119,20 +129,22 @@ def build(db: Session, customer: str, include_closed: bool = False, today: Optio
         finish = next((s["planned_end"] for s in reversed(stages) if s["planned_end"]), None)
         fin_date = date.fromisoformat(finish) if finish else None
         slip = (fin_date - commit).days if (fin_date and commit) else None
-        part = wo.order.part if wo.order is not None else None
+        pt = wo.order.part if wo.order is not None else None
         rows.append({
             "wo_number": wo.wo_number, "status": getattr(wo.status, "value", wo.status), "current_stage": wo.current_stage,
             "qty": wo.physical_wo_qty,
             "oar_numbers": [o.oar_number for o in orders if o.oar_number], "customer_po": next((o.customer_po for o in orders if o.customer_po), ""),
-            "part_number": part.part_number if part else "", "description": (part.description if part else "") or "",
+            "part_number": pt.part_number if pt else "", "description": (pt.description if pt else "") or "",
             "setup_number": setups.get(str(wo.setup_id)) if wo.setup_id else None,
             "commitment_date": _iso(commit), "completes_on": finish,
             "slip_days": slip,                                  # > 0: planned to finish after the promised date
             "on_time": None if slip is None else slip <= 0,
             "stages": stages,
         })
+    parts = sorted({r["part_number"] for r in rows if r["part_number"]})          # every part of the customer, before filtering
+    rows = [r for r in rows if _matches(r, part, q)]
     rows.sort(key=lambda r: (r["commitment_date"] or "9999", r["wo_number"]))
-    return {"customer": customer, "as_of": today.isoformat(), "stage_order": stage_order, "include_closed": include_closed,
+    return {"customer": customer, "as_of": today.isoformat(), "stage_order": stage_order, "include_closed": include_closed, "parts": parts,
             "count": len(rows), "late_count": sum(1 for r in rows if r["on_time"] is False), "rows": rows}
 
 
@@ -140,9 +152,10 @@ def _dmy(iso: Optional[str]) -> str:
     return date.fromisoformat(iso).strftime("%d-%m") if iso else ""
 
 
-def export(db: Session, customer: str, include_closed: bool = False, today: Optional[date] = None) -> bytes:
+def export(db: Session, customer: str, include_closed: bool = False, today: Optional[date] = None,
+           part: Optional[str] = None, q: Optional[str] = None) -> bytes:
     """Excel in the layout customers send: one line per Work Order, P (planned) and A (actual) under each stage."""
-    data = build(db, customer, include_closed, today)
+    data = build(db, customer, include_closed, today, part, q)
     stages = data["stage_order"]
     wb = Workbook()
     ws = wb.active
@@ -151,7 +164,7 @@ def export(db: Session, customer: str, include_closed: bool = False, today: Opti
     ws.append([f"{customer} - production schedule", None])
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([f"As of {date.fromisoformat(data['as_of']).strftime('%d %b %Y')}  |  P = planned finish, A = actual finish"])
-    head1 = ["OAR", "Work order", "Customer PO", "Part number", "Description", "Qty", "Setup"]
+    head1 = ["OAR", "Work order", "Customer PO", "Internal part no.", "Customer part / description", "Qty", "Setup"]
     head2 = [None] * len(head1)
     for s in stages:
         head1 += [s, None]

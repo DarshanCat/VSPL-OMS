@@ -3432,17 +3432,17 @@ export interface CustomerScheduleRow {
   completes_on: string | null; slip_days: number | null; on_time: boolean | null; stages: CustomerScheduleStage[];
 }
 export interface CustomerSchedule {
-  customer: string; as_of: string; stage_order: string[]; include_closed: boolean; count: number; late_count: number; rows: CustomerScheduleRow[];
+  customer: string; as_of: string; stage_order: string[]; include_closed: boolean; parts?: string[]; count: number; late_count: number; rows: CustomerScheduleRow[];
 }
 export async function getCustomerScheduleCustomers(includeClosed = false): Promise<{ customer: string; work_orders: number }[]> {
   const { data } = await api.get("/api/v1/planning/customer-schedule/customers", { params: { include_closed: includeClosed } });
   return data.customers;
 }
-export async function getCustomerSchedule(customer: string, includeClosed = false): Promise<CustomerSchedule> {
-  const { data } = await api.get("/api/v1/planning/customer-schedule", { params: { customer, include_closed: includeClosed } });
+export async function getCustomerSchedule(customer: string, includeClosed = false, part = "", q = ""): Promise<CustomerSchedule> {
+  const { data } = await api.get("/api/v1/planning/customer-schedule", { params: { customer, include_closed: includeClosed, part: part || undefined, q: q || undefined } });
   return data;
 }
-export async function downloadCustomerScheduleExcel(customer: string, includeClosed = false): Promise<void> {
+export async function downloadCustomerScheduleExcel(customer: string, includeClosed = false, part = "", q = ""): Promise<void> {
   const safe = customer.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 40) || "customer";
-  await downloadFile(`/api/v1/planning/customer-schedule/export.xlsx?customer=${encodeURIComponent(customer)}&include_closed=${includeClosed}`, `schedule_${safe}.xlsx`);
+  await downloadFile(`/api/v1/planning/customer-schedule/export.xlsx?customer=${encodeURIComponent(customer)}&include_closed=${includeClosed}&part=${encodeURIComponent(part)}&q=${encodeURIComponent(q)}`, `schedule_${safe}.xlsx`);
 }

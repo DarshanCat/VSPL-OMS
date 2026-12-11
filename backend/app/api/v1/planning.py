@@ -81,17 +81,19 @@ def customer_schedule_customers(include_closed: bool = False, db: Session = Depe
 
 @router.get("/customer-schedule")
 def customer_schedule_report(customer: str = Query(..., min_length=1), include_closed: bool = False,
+                             part: str = Query(None), q: str = Query(None),
                              db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """One customer's OARs that already have a Work Order: part, commitment date and the planned / actual finish of every stage."""
     deny_if_supervisor(user)
-    return customer_schedule.build(db, customer, include_closed)
+    return customer_schedule.build(db, customer, include_closed, part=part, q=q)
 
 
 @router.get("/customer-schedule/export.xlsx")
 def customer_schedule_export(customer: str = Query(..., min_length=1), include_closed: bool = False,
+                             part: str = Query(None), q: str = Query(None),
                              db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     deny_if_supervisor(user)
-    content = customer_schedule.export(db, customer, include_closed)
+    content = customer_schedule.export(db, customer, include_closed, part=part, q=q)
     safe = "".join(ch if ch.isalnum() else "_" for ch in customer)[:40] or "customer"
     return Response(content=content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="schedule_{safe}.xlsx"'})
