@@ -20,6 +20,8 @@ from app.services.vendor_service import VendorService
 from app.services.vendor_trip_service import VendorTripService, SCM_ROLES
 from app.services.dc_link_service import DcLinkService
 from app.models.user import UserRole
+from app.models.vendor import VendorDispatch
+from app.models.work_order import WorkOrder
 from app.core.roles import PRODUCTION_ENTRY_ROLES, MATERIAL_MOVEMENT_ROLES
 
 # Who may send pieces to a vendor from Production Entry: the production entry roles for their
@@ -138,5 +140,13 @@ def cancel_vendor_trip(
     intent = DcLinkService.intent_for_trip(db, trip_id)
     if intent is not None and intent.status in ("DC_CREATED", "AT_VENDOR"):
         return DcLinkService.cancel_with_dc(db, str(intent.id), payload.reason, user)[1]
+    if intent is not None and intent.status == "PLANNED":
+        # Stores have not made the DC yet ("Awaiting DC"): cancelling the trip is cancelling the request, right here
+        DcLinkService.cancel(db, str(intent.id), payload.reason, user)
+        trip = db.query(VendorDispatch).filter(VendorDispatch.id == trip_id).first()
+        wo = db.query(WorkOrder).filter(WorkOrder.id == trip.work_order_id).first() if trip else None
+        if trip is None or wo is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Vendor trip not found.")
+        return VendorTripService._response(db, wo, trip, f"Cancelled the dispatch request ({trip.dispatched_qty} pcs are back at {trip.dispatch_stage}).")
     DcLinkService.refuse_manual_change(db, trip_id, "cancel")
     return VendorTripService.cancel(db, trip_id, payload.reason, current_user=user)

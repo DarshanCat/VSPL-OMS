@@ -25,9 +25,11 @@ from app.models.dispatch import Dispatch
 from app.models.packing import PackingRecord, PackingTransaction
 from app.models.production_movement import ProductionMovement, StageWIP
 from app.models.user import User
-from app.models.vendor import VendorDispatch
+from app.models.vendor import VendorDispatch, VendorTripReturn
+from app.models.dc_intent import VendorDispatchIntent
 from app.models.work_order import WORoute, WorkOrder, WOStatus, WorkOrderOARAllocation
 from app.services.oms_integration_service import OMSIntegrationService
+from app.services.dc_link_service import DcLinkService
 
 PACKING_NAMES = ("PACKING", "BSR", "PACKING / BSR", "PACKING/BSR")
 BSR_READY = "BSR_READY"
@@ -100,6 +102,7 @@ def state(db: Session, wo_number: str) -> Dict[str, Any]:
         "targets": [r.stage for r in routes if r.stage.upper() != "DISPATCH"] + [BSR_READY],
     }
     out["version"] = hashlib.sha256(json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:20]
+    out["dc_sync"] = DcLinkService.editor_sync_for_wo(db, wo.id)       # delivery news, not part of the version (it changes after the save)
     return out
 
 
@@ -269,7 +272,48 @@ def _set_quantity(db: Session, wo: WorkOrder, new_qty: int, notes: List[str], al
                     a.allocated_qty = target[k]
 
 
-def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str], force_payments: bool = False) -> Dict[str, Any]:
+def _auto_receive(db: Session, wo: WorkOrder, tr: VendorDispatch, rem: int, dest: str, actor: User, notes: List[str],
+                  reason: str = "", counted: Optional[int] = None, queued: Optional[List[Any]] = None) -> None:
+    """The work order is placed beyond the gate an open vendor trip left from: close the trip in OMS (pieces are back, good) and
+    close its DC request, so nobody has to receive them somewhere else first. When the trip belongs to a DC, DC Software is told
+    (queued with this change, see DcLinkService.queue_editor_receipt): `counted` is the cumulative quantity the vendor returned."""
+    now = datetime.now()
+    tr.received_qty = (tr.received_qty or 0) + rem
+    tr.status = "RECEIVED"
+    tr.received_at = now
+    tr.received_stage = tr.dispatch_stage
+    tr.remarks = f"{tr.remarks or ''} | Received in OMS by super admin (work order placed at {dest})".strip(" |")
+    db.add(VendorTripReturn(trip_id=tr.id, good_qty=rem, scrap_qty=0, decision="MOVED_ON",
+                            destination_stage=(dest if dest != tr.dispatch_stage else None),
+                            remarks="Super admin: work order placed beyond the vendor gate", received_by=actor.id))
+    intent = db.query(VendorDispatchIntent).filter(VendorDispatchIntent.trip_id == tr.id).first()
+    if intent is not None and intent.status not in ("APPROVED", "CANCELLED"):
+        intent.status = "APPROVED"
+        intent.received_qty = (intent.received_qty or 0) + rem
+        intent.received_at = intent.received_at or now
+        intent.security_in_at = intent.security_in_at or now
+        intent.mrb_applicable = False
+        intent.approved_at = now
+        intent.approved_by = actor.id
+        intent.approved_by_name = actor.full_name or actor.email
+    db.add(AuditLog(user_id=actor.id, user_name=actor.full_name or actor.email, action="VENDOR_TRIP_RECEIVED_BY_SUPERADMIN",
+                    entity="WorkOrder", entity_id=wo.wo_number, old_value=f"{rem} pcs at vendor (DC #{tr.dc_number})",
+                    new_value=f"Received in OMS, placed at {dest}",
+                    details="Closed in OMS; DC Software is told to record the Store receipt on the DC." if intent is not None and intent.dc_number
+                    else "Closed in OMS."))
+    if intent is not None and intent.dc_number and intent.status != "CANCELLED" and DcLinkService.enabled():
+        cq = int(counted if counted is not None else rem)
+        DcLinkService.queue_editor_receipt(db, intent, cq, actor, reason, "DATA_EDITOR_PLACE", wo.wo_number)
+        if queued is not None:
+            queued.append(intent.id)
+        notes.append(f"{rem} pieces at vendor (DC {tr.dc_number}) received in OMS and placed at {dest}; DC Software is told the vendor "
+                     f"returned {cq} pieces and will record the Store receipt (a refusal is shown here)")
+    else:
+        notes.append(f"{rem} pieces at vendor (DC {tr.dc_number}) received in OMS and placed at {dest}; the DC in DC Software is not linked, so it is not changed")
+
+
+def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str], force_payments: bool = False,
+           reason: str = "", vendor_extra: int = 0, queued: Optional[List[Any]] = None) -> Dict[str, Any]:
     routes = _routes(db, wo)
     names = [r.stage for r in routes]
     pk = next((i for i, s in enumerate(names) if _is_packing(s)), None)
@@ -292,6 +336,7 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
     # pieces that are out at a vendor stay at the vendor, held at the stage they left from
     vunp = {s: 0 for s in names}     # sent unprocessed: entered the stage but not worked
     vcomp = {s: 0 for s in names}    # sent after the stage's work: passed the stage but not yet moved on
+    auto_receive = []                # open trips from an earlier gate: received in OMS because the work order is placed beyond them
     trips = db.query(VendorDispatch).filter(VendorDispatch.work_order_id == wo.id, VendorDispatch.status.in_(OPEN_TRIP)).all()
     for tr in trips:
         rem = _at_vendor(tr)
@@ -301,9 +346,13 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
             raise _bad(f"DC {tr.dc_number} is an earlier-style vendor record ({rem} pieces at the vendor). Receive or cancel it in Vendor Tracking first.")
         if tr.dispatch_stage not in names:
             raise _bad(f"Pieces are at a vendor from '{tr.dispatch_stage}', which is not on this route.")
-        if names.index(tr.dispatch_stage) > t:
+        si = names.index(tr.dispatch_stage)
+        if si > t:
             raise _bad(f"{rem} pieces are at a vendor from {tr.dispatch_stage}, which is after {target}. Receive them first, or choose "
                        f"{tr.dispatch_stage} or a later stage.", 409)
+        if si < t:
+            auto_receive.append((tr, rem))          # the work order is placed beyond the vendor's gate: the pieces are back
+            continue
         (vcomp if tr.source_state == "COMPLETED" else vunp)[tr.dispatch_stage] += rem
         notes.append(f"{rem} pieces at vendor (DC {tr.dc_number}) stay at the vendor")
     v_total = sum(vunp.values()) + sum(vcomp.values())
@@ -330,6 +379,11 @@ def _place(db: Session, wo: WorkOrder, target: str, actor: User, notes: List[str
     if dispatched or (pr is not None and (pr.dispatched_qty or 0) > 0):
         _reverse_dispatches(db, wo, actor, notes, force_payments)
 
+    for tr, rem in auto_receive:
+        # Extra pieces the admin added to the quantity in this same action belong to the vendor's return when exactly one trip is
+        # closed and the extra is no more than was sent (the same limit OMS and DC Software apply to extra pieces).
+        extra = vendor_extra if (len(auto_receive) == 1 and 0 < vendor_extra <= (tr.dispatched_qty or 0)) else 0
+        _auto_receive(db, wo, tr, rem, names[t] if not bsr else names[pk], actor, notes, reason, rem + extra, queued)
     before = {s: (wips[s].ent_qty, wips[s].ok_qty, wips[s].rejected_qty) for s in names}
     for i, s in enumerate(names):
         w = wips[s]
@@ -429,10 +483,40 @@ def _stay_target(before: Dict[str, Any]) -> Optional[str]:
     return s["stage"]
 
 
+def _sync_closed_trip_quantity(db: Session, wo: WorkOrder, before: Dict[str, Any], new_qty: int, actor: User, reason: str,
+                               notes: List[str], queued: List[Any]) -> None:
+    """The admin ticked 'the vendor returned these pieces too' on a plain quantity change: DC Software is told the new cumulative
+    count for the DC whose trip OMS already closed (Store counted less than the vendor really returned). Only an increase, only
+    when no DC trip is still open (use 'place' then), only up to the quantity sent, and only with one candidate DC."""
+    diff = new_qty - before["quantity"]
+    if diff <= 0:
+        raise _bad("Only a quantity increase can be sent to DC Software as extra pieces returned by the vendor. Untick the box, or correct the DC in DC Software.")
+    if not DcLinkService.enabled():
+        raise _bad("The DC Software link is not enabled, so the DC cannot be told. Untick the box.")
+    if any((t.get("at_vendor") or 0) > 0 for t in before["vendor_trips"]):
+        raise _bad("Pieces are still at a vendor. Place the work order at a stage beyond the vendor gate instead; that records the DC receipt too.", 409)
+    intents = (db.query(VendorDispatchIntent).filter(VendorDispatchIntent.work_order_id == wo.id, VendorDispatchIntent.dc_number.isnot(None),
+                                                     VendorDispatchIntent.status.in_(("RECEIVED", "MRB_DONE", "APPROVED")))
+               .order_by(VendorDispatchIntent.created_at.desc()).all())
+    if len(intents) != 1:
+        raise _bad("This work order has " + ("no" if not intents else str(len(intents))) + " closed DC dispatches, so it is unclear which DC the extra pieces "
+                   "belong to. Untick the box and correct the DC in DC Software.", 409)
+    i = intents[0]
+    tr = db.query(VendorDispatch).filter(VendorDispatch.id == i.trip_id).first()
+    sent = (tr.dispatched_qty if tr is not None else i.qty) or 0
+    if diff > sent:
+        raise _bad(f"{diff} extra pieces is more than the {sent} sent on DC {i.dc_number}; extra pieces are accepted only up to the quantity sent.", 409)
+    counted = int((tr.received_qty if tr is not None else i.received_qty) or 0) + int((tr.scrap_qty if tr is not None else 0) or 0) + diff
+    DcLinkService.queue_editor_receipt(db, i, counted, actor, reason, "DATA_EDITOR_QUANTITY", wo.wo_number)
+    queued.append(i.id)
+    notes.append(f"DC Software is told the vendor returned {counted} pieces on DC {i.dc_number} (was {counted - diff}); it will record the Store receipt (a refusal is shown here)")
+
+
 def apply(db: Session, wo_number: str, action: str, reason: str, expected_version: str, actor: User,
           new_qty: Optional[int] = None, target: Optional[str] = None, dry_run: bool = False,
-          allocations: Optional[Dict[str, int]] = None, force_payments: bool = False) -> Dict[str, Any]:
+          allocations: Optional[Dict[str, int]] = None, force_payments: bool = False, dc_sync: bool = False) -> Dict[str, Any]:
     reason = (reason or "").strip()
+    queued: List[Any] = []
     if len(reason) < 3:
         raise _bad("A reason is required (at least 3 characters).")
     if action not in ("set_quantity", "place"):
@@ -444,20 +528,27 @@ def apply(db: Session, wo_number: str, action: str, reason: str, expected_versio
             raise _bad("This work order changed after you opened it. Reload it and try again.", status.HTTP_409_CONFLICT)
         notes: List[str] = []
         plan = None
-        if action == "set_quantity":
-            if new_qty is None or int(new_qty) == wo.physical_wo_qty:
-                raise _bad("Enter a new quantity different from the current one.")
-            stay = _stay_target(before)
+        qty_changing = new_qty is not None and int(new_qty) != wo.physical_wo_qty
+        if action == "set_quantity" and not qty_changing and not target:
+            raise _bad("Enter a new quantity different from the current one.")
+        if action == "place" and not target:
+            raise _bad("Choose the stage to place the work order at.")
+        stay = None
+        if dc_sync and not qty_changing:
+            raise _bad("Enter a new quantity to send to DC Software.")
+        if qty_changing:
+            stay = None if target else _stay_target(before)
             _set_quantity(db, wo, int(new_qty), notes, allocations)
+            db.flush()
+        dest = target or stay
+        if dest:
+            # a quantity change keeps the work order where it is; a chosen stage can be combined with it
+            vendor_extra = max(int(new_qty) - before["quantity"], 0) if qty_changing else 0
+            plan = _place(db, wo, dest, actor, notes, force_payments, reason, vendor_extra, queued)
             if stay:
-                # the whole work order was at one stage: keep it there with the new quantity (not back at F1)
-                db.flush()
-                plan = _place(db, wo, stay, actor, notes)
                 notes.append(f"Kept the work order at {'BSR (ready for dispatch)' if stay == BSR_READY else stay}")
-        else:
-            if not target:
-                raise _bad("Choose the stage to place the work order at.")
-            plan = _place(db, wo, target, actor, notes, force_payments)
+        if dc_sync and qty_changing and not queued:
+            _sync_closed_trip_quantity(db, wo, before, int(new_qty), actor, reason, notes, queued)
         db.flush()
         OMSIntegrationService.recompute_work_order(db, wo)
         db.flush()
@@ -470,6 +561,8 @@ def apply(db: Session, wo_number: str, action: str, reason: str, expected_versio
             for f in ("ent", "ok", "inproc", "onhand", "rejected"):
                 if b[f] != a[f]:
                     changes[f"{b['stage']}.{f}"] = {"from": b[f], "to": a[f]}
+        if before["vendor_trips"] != after["vendor_trips"]:
+            changes["vendor_trips"] = {"from": before["vendor_trips"], "to": after["vendor_trips"]}
         if before["dispatches"] != after["dispatches"]:
             changes["dispatches"] = {"from": before["dispatches"], "to": after["dispatches"]}
         if (before["packing"] or {}) != (after["packing"] or {}):
@@ -494,6 +587,7 @@ def apply(db: Session, wo_number: str, action: str, reason: str, expected_versio
     except Exception:
         db.rollback()
         raise
+    DcLinkService.send_editor_events(db, set(queued))      # after the commit: a DC Software outage never undoes the OMS change
     db.expire_all()
     saved = state(db, wo_number)
     return {"applied": True, "wo_number": wo_number, "changes": changes, "notes": notes, "after": saved}

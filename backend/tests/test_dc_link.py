@@ -633,7 +633,17 @@ def test_a_dc_trip_cannot_be_received_or_cancelled_by_hand(client, link):
     tid = str(i.trip_id)
     r = client.post(f"/api/v1/vendor/trips/{tid}/returns", json={"good_qty": 10, "destination_stage": "FI"})
     assert r.status_code == 409 and "through DC Software" in r.json()["detail"]
-    assert client.post(f"/api/v1/vendor/trips/{tid}/cancel", json={"reason": "by hand"}).status_code == 409
+    counted_once(e)
+
+
+def test_cancelling_the_trip_of_a_request_without_a_dc_cancels_the_request(client, link):
+    """Awaiting DC (Stores have not made the DC): the trip's Cancel button works, the same as cancelling the request."""
+    e = link
+    i = plan(e, qty=10, ret="FI")
+    tid = str(i.trip_id)
+    r = client.post(f"/api/v1/vendor/trips/{tid}/cancel", json={"reason": "wrong vendor"})
+    assert r.status_code == 200 and r.json()["success"], r.text
+    assert fresh(e, i).status == "CANCELLED" and _t(e, i).status == "CANCELLED"
     counted_once(e)
 
 

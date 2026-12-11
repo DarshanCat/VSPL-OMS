@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { saWoApply, saWoState, SAWoResult, SAWoState } from "@/lib/api";
+import { saDcSyncResend, saWoApply, saWoState, SAWoResult, SAWoState } from "@/lib/api";
 import { AlertTriangle, CheckCircle2, ArrowRightLeft } from "lucide-react";
 
 const errText = (e: any) => (typeof e?.response?.data?.detail === "string" ? e.response.data.detail : e?.message || "Request failed");
@@ -12,6 +12,8 @@ export function WoControl({ woNumber }: { woNumber: string }) {
   const [mode, setMode] = useState<"place" | "set_quantity">("place");
   const [target, setTarget] = useState("");
   const [qty, setQty] = useState("");
+  const [alsoTarget, setAlsoTarget] = useState("");   // "Change quantity" tab: optionally also place at a stage
+  const [alsoQty, setAlsoQty] = useState("");         // "Move" tab: optionally also change the quantity
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState<SAWoResult | null>(null);
   const [done, setDone] = useState<SAWoResult | null>(null);
@@ -19,12 +21,13 @@ export function WoControl({ woNumber }: { woNumber: string }) {
   const [busy, setBusy] = useState(false);
   const [alloc, setAlloc] = useState<Record<string, string>>({});
   const [forcePay, setForcePay] = useState(false);
+  const [dcSync, setDcSync] = useState(false);       // "Change quantity" tab: the vendor returned the extra pieces, tell DC Software
 
   const load = async () => {
     setErr(""); setPreview(null); setDone(null); setSt(null);
     try {
       const s = await saWoState(woNumber);
-      setSt(s); setTarget(s.targets[0]); setQty(String(s.quantity)); setReason(""); setForcePay(false);
+      setSt(s); setTarget(s.targets[0]); setQty(String(s.quantity)); setAlsoTarget(""); setAlsoQty(""); setReason(""); setForcePay(false);
       setAlloc(Object.fromEntries(s.allocations.map((a) => [a.order_id, String(a.qty)])));
     } catch (e) { setErr(errText(e)); }
   };
@@ -44,13 +47,22 @@ export function WoControl({ woNumber }: { woNumber: string }) {
   const allocSum = Object.values(alloc).reduce((n, v) => n + (Number(v) || 0), 0);
   const merged = !!st && st.allocations.length > 1;
 
+  const qtyAlso = mode === "place" && alsoQty.trim() !== "" && Number(alsoQty) !== st?.quantity;
+  const allocBody = Object.fromEntries(Object.entries(alloc).map(([k, v]) => [k, Number(v) || 0]));
+
+  // a quantity increase on a work order whose DC trip is already closed: the admin can say the vendor really returned the extra pieces
+  const closedDcTrip = !!st && st.vendor_trips.some((t) => t.dc && t.status === "RECEIVED") && !st.vendor_trips.some((t) => (t.at_vendor || 0) > 0);
+  const showDcSync = mode === "set_quantity" && closedDcTrip && !!st && Number(qty) > st.quantity;
+
   const run = async (dry: boolean) => {
     if (!st) return;
     setBusy(true); setErr("");
     try {
       const r = await saWoApply(st.wo_number, {
-        action: mode, reason, expected_version: st.version, dry_run: dry, force_payments: forcePay,
-        ...(mode === "place" ? { target } : { new_qty: Number(qty), ...(merged ? { allocations: Object.fromEntries(Object.entries(alloc).map(([k, v]) => [k, Number(v) || 0])) } : {}) }),
+        action: mode, reason, expected_version: st.version, dry_run: dry, force_payments: forcePay, ...(showDcSync && dcSync ? { dc_sync: true } : {}),
+        ...(mode === "place"
+          ? { target, ...(qtyAlso ? { new_qty: Number(alsoQty), ...(merged ? { allocations: allocBody } : {}) } : {}) }
+          : { new_qty: Number(qty), ...(alsoTarget ? { target: alsoTarget } : {}), ...(merged ? { allocations: allocBody } : {}) }),
       });
       if (dry) setPreview(r); else { setDone(r); setSt(r.after); setPreview(null); setReason(""); }
     } catch (e) { setErr(errText(e)); setPreview(null); } finally { setBusy(false); }
@@ -88,6 +100,17 @@ export function WoControl({ woNumber }: { woNumber: string }) {
                 </table>
               </div>
               {st.vendor_trips.length > 0 && <div className="text-[11px] text-amber-600 dark:text-amber-400">Vendor trips: {st.vendor_trips.map((t) => `${t.dc} ${t.status} from ${t.stage} (${t.received}/${t.sent} back${t.at_vendor ? `, ${t.at_vendor} at vendor` : ""})`).join(", ")}</div>}
+              {(st.dc_sync || []).length > 0 && (
+                <div className="space-y-1 text-[11px]">
+                  <div className="font-bold text-zinc-700 dark:text-zinc-200">DC Software updates from the Data Editor</div>
+                  {(st.dc_sync || []).map((d) => (
+                    <div key={d.event_id} className={d.status === "SENT" ? "text-emerald-600" : d.status === "REFUSED" ? "text-rose-600" : "text-amber-600"}>
+                      DC {d.dc_number}: {d.counted_qty} pcs counted back, {d.status === "SENT" ? "recorded in DC Software" : d.status === "REFUSED" ? `refused by DC Software: ${d.error}` : `waiting for DC Software${d.error ? ` (${d.error})` : ""}`}
+                      {d.status !== "SENT" && <button onClick={async () => { try { await saDcSyncResend(d.event_id); setSt(await saWoState(st.wo_number)); } catch (e) { setErr(errText(e)); } }} className="ml-2 underline font-bold">Send again</button>}
+                    </div>
+                  ))}
+                </div>
+              )}
               {st.merged && <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Merged work order: {st.allocations.map((a) => `${a.oar || "OAR"} ${a.qty}`).join(" + ")}</div>}
             </div>
 
@@ -103,16 +126,24 @@ export function WoControl({ woNumber }: { woNumber: string }) {
                   <select value={target} onChange={(e) => { setTarget(e.target.value); setPreview(null); }} className={`${input} block mt-1 w-72`}>
                     {st.targets.map((t) => <option key={t} value={t}>{label(t)}</option>)}
                   </select>
+                  <span className="block mt-2">Also change the quantity (optional, leave empty to keep {st.quantity})</span>
+                  <input type="number" min={1} value={alsoQty} placeholder={String(st.quantity)}
+                    onChange={(e) => { setAlsoQty(e.target.value); setPreview(null); respread(Number(e.target.value) || 0); }} className={`${input} block mt-1 w-40`} />
                 </label>
               ) : (
                 <label className="block text-[11px] text-zinc-500 dark:text-zinc-400">
                   New quantity
                   <input type="number" min={1} value={qty} onChange={(e) => { setQty(e.target.value); setPreview(null); respread(Number(e.target.value) || 0); }} className={`${input} block mt-1 w-40`} />
+                  <span className="block mt-2">Also move to a stage (optional; otherwise the work order stays where it is)</span>
+                  <select value={alsoTarget} onChange={(e) => { setAlsoTarget(e.target.value); setPreview(null); }} className={`${input} block mt-1 w-72`}>
+                    <option value="">Keep where it is</option>
+                    {st.targets.map((t) => <option key={t} value={t}>{label(t)}</option>)}
+                  </select>
                 </label>
               )}
-              {mode === "set_quantity" && merged && (
+              {(mode === "set_quantity" || qtyAlso) && merged && (
                 <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 p-3 space-y-1.5">
-                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Quantity per OAR (the last OAR changes first; you can edit each one). Total must be {qty || 0}: now {allocSum}.</div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Quantity per OAR (the last OAR changes first; you can edit each one). Total must be {(mode === "place" ? alsoQty : qty) || 0}: now {allocSum}.</div>
                   {st.allocations.map((a) => (
                     <label key={a.order_id} className="flex items-center gap-2 text-xs text-zinc-800 dark:text-zinc-100">
                       <span className="w-40 font-mono">{a.oar || a.order_id.substring(0, 8)}</span>
@@ -120,6 +151,12 @@ export function WoControl({ woNumber }: { woNumber: string }) {
                     </label>
                   ))}
                 </div>
+              )}
+              {showDcSync && (
+                <label className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300">
+                  <input type="checkbox" checked={dcSync} onChange={(e) => { setDcSync(e.target.checked); setPreview(null); }} />
+                  The extra {Number(qty) - (st?.quantity || 0)} piece(s) came back from the vendor: also record them on the DC in DC Software.
+                </label>
               )}
               {mode === "place" && st.payments_total > 0 && (
                 <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
