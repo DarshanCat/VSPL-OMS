@@ -621,8 +621,8 @@ export function CustomerStrip({ c, countLabel = "orders" }: { c: PickerCustomer;
       </div>
       {cell(countLabel === "orders" ? "Open orders" : "Open schedules", c.count.toLocaleString("en-IN"))}
       {cell("Pieces", c.qty.toLocaleString("en-IN"))}
-      {cell("Allocated (in OAR)", `${c.allocated_qty.toLocaleString("en-IN")} · ${pct}%`, "text-emerald-600 dark:text-emerald-400")}
-      {cell("Not allocated", c.unallocated_qty.toLocaleString("en-IN"), c.unallocated_qty ? "text-amber-600 dark:text-amber-400" : "")}
+      {cell("Allocated (in OAR)", <>{c.allocated_qty.toLocaleString("en-IN")} <span className="text-[11px] font-semibold">pcs ({pct}% of pieces)</span></>, "text-emerald-600 dark:text-emerald-400")}
+      {cell("Not allocated", <>{c.unallocated_qty.toLocaleString("en-IN")} <span className="text-[11px] font-semibold">pcs</span></>, c.unallocated_qty ? "text-amber-600 dark:text-amber-400" : "")}
       {cell("Value", inrCompact(c.value))}
     </div>
   );

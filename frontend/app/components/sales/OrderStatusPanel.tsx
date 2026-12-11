@@ -4,6 +4,7 @@ import {
   BarList, Card, Column, CustomerPicker, CustomerStrip, DataTable, EditPriceButton, ErrorBanner, inrCompact, inrFull, dmy, Kpi, Loading, MonthChart, PeriodTable,
   PriceEditDialog, PriceEditRow, ReportHeader,
 } from "@/app/components/sales/SalesUi";
+import { CustomerOarBoard } from "@/app/components/sales/CustomerOarBoard";
 import { downloadSalesByCustomerExcel, downloadSalesOrderStatusExcel, getSalesOrderStatus, SalesOrderStatus, SalesSource, SalesStatusItem } from "@/lib/api";
 
 const SOURCES: { key: SalesSource; label: string; color: string }[] = [
@@ -174,7 +175,7 @@ export function OrderStatusPanel() {
             disabled={allDownloading || !data}
             className="ml-auto rounded-lg border border-blue-600 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
           >
-            {allDownloading ? "Preparing…" : "Excel: every customer (one sheet each)"}
+            {allDownloading ? "Preparing…" : "Excel: every customer (OAR summary + detail + one sheet each)"}
           </button>
         </div>
         {customer && (data?.customers || []).find((c) => c.customer === customer) && (
@@ -206,6 +207,8 @@ export function OrderStatusPanel() {
                 sub={`${data.oar.not_done.count.toLocaleString("en-IN")} PO lines & schedules · ${inrCompact(data.oar.not_done.value)}`}
                 foot={`${(data.oar.not_done_split?.PO_LINE.qty ?? 0).toLocaleString("en-IN")} pcs on PO lines · ${(data.oar.not_done_split?.SCHEDULE.qty ?? 0).toLocaleString("en-IN")} pcs on schedules`} />
             </div>
+
+            <CustomerOarBoard data={data} />
 
             {data.oar_flow && (() => {
               const f = data.oar_flow!;

@@ -2,7 +2,7 @@
 // Part Tracker -- "where is this part?" Search an internal (or customer) part number and see every open
 // OAR / work order for it: current stage, where the pieces physically are, the due date, and act on it.
 // Dense SAP-style grid (sticky header, header filters, traffic lights, detail pane), theme-aware (light/dark).
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Search, ScanSearch, X } from "lucide-react";
@@ -60,6 +60,41 @@ export default function PartTrackerPage() {
   );
 }
 
+/** Current-stage filter: tick any number of stages (a work order shows when it is at, or has pieces at, any ticked stage). */
+function StageMulti({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, [open]);
+  const toggle = (k: string) => onChange(value.includes(k) ? value.filter((x) => x !== k) : [...value, k]);
+  const label = !value.length ? "All stages" : value.length === 1 ? (STAGE_LABEL[value[0]] || value[0]) : `${value.length} stages`;
+  return (
+    <div ref={ref} className="relative" onClick={(e) => e.stopPropagation()}>
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open}
+        className={`${FIELD} flex h-6 w-28 items-center justify-between gap-1 text-left`}>
+        <span className="truncate">{label}</span><span aria-hidden>▾</span>
+      </button>
+      {open && (
+        <div role="listbox" aria-multiselectable="true" className="absolute left-0 top-7 z-30 w-48 rounded-lg border border-slate-200 bg-white p-1 text-[12px] font-normal normal-case shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          <button type="button" onClick={() => onChange([])} className="mb-1 w-full rounded px-2 py-1 text-left text-blue-600 hover:bg-slate-50 dark:text-blue-300 dark:hover:bg-slate-800">
+            {value.length ? "Clear (all stages)" : "All stages"}
+          </button>
+          {Object.entries(STAGE_LABEL).map(([k, v]) => (
+            <label key={k} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-800">
+              <input type="checkbox" checked={value.includes(k)} onChange={() => toggle(k)} />
+              <span>{v}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Inner() {
   const sp = useSearchParams();
   const [q, setQ] = useState(sp.get("q") || "");
@@ -69,7 +104,7 @@ function Inner() {
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [drawer, setDrawer] = useState(false);
-  const [f, setF] = useState({ oar: "", wo: "", cust: "", po: "", stage: "", health: "" });
+  const [f, setF] = useState({ oar: "", wo: "", cust: "", po: "", stage: [] as string[], health: "" });
   const [sort, setSort] = useState<{ k: string; dir: 1 | -1 } | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
 
@@ -83,7 +118,7 @@ function Inner() {
     setQ(t);
     setLoading(true);
     setError("");
-    setF({ oar: "", wo: "", cust: "", po: "", stage: "", health: "" });
+    setF({ oar: "", wo: "", cust: "", po: "", stage: [] as string[], health: "" });
     try {
       const res = await trackPart(t, closed);
       setData(res);
@@ -116,7 +151,7 @@ function Inner() {
     r = r.filter((x) =>
       has(x.oar_numbers.join(" "), f.oar) && has(x.wo_number, f.wo) &&
       has(`${x.customer_code} ${x.customer_name}`, f.cust) && has(x.customer_po, f.po) &&
-      (!f.stage || x.current_stage === f.stage || x.where.some((w) => w.stage === f.stage)) &&
+      (!f.stage.length || f.stage.some((st) => x.current_stage === st || x.where.some((w) => w.stage === st))) &&
       (!f.health || x.health === f.health));
     if (sort) {
       r = [...r].sort((a, b) => {
@@ -133,9 +168,9 @@ function Inner() {
   const sel = drawer ? rows.find((r) => r.key === selected) || null : null;
   const s = data?.summary;
   const multiPart = (data?.parts.length ?? 0) > 1;
-  const filtersActive = Object.values(f).some(Boolean);
+  const filtersActive = Object.values(f).some((v) => (Array.isArray(v) ? v.length > 0 : Boolean(v)));
   const colCount = multiPart ? 13 : 12;
-  const clearFilters = () => { setF({ oar: "", wo: "", cust: "", po: "", stage: "", health: "" }); };
+  const clearFilters = () => { setF({ oar: "", wo: "", cust: "", po: "", stage: [] as string[], health: "" }); };
 
   const th = (label: string, k?: string, cls = "", filter?: React.ReactNode) => (
     <th className={`sticky top-0 z-10 border-b align-top ${BORDER} bg-slate-100 px-2 pb-1.5 pt-2 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300 ${cls}`}>
@@ -194,23 +229,11 @@ function Inner() {
           </div>
           {data && data.parts.length > 0 && (
             <div className={`mt-2 text-[12px] ${MUTED}`}>
-              {data.parts.length > 4 && (
-                <div className="mb-1">
-                  <b className={strong}>{data.parts.length} matching parts</b> — {data.rows.length} work order{data.rows.length === 1 ? "" : "s"}. Parts in grey have no work order{includeClosed ? "" : " (open)"}.
+              {data.parts.length > 1 && (
+                <div>
+                  <b className={strong}>{data.parts.length} matching parts</b> — {data.rows.length} work order{data.rows.length === 1 ? "" : "s"} listed below.
                 </div>
               )}
-              <div className="flex flex-wrap gap-1">
-                {data.parts.map((p) => {
-                  const n = data.rows.filter((r) => r.part_number === p.part_number).length;
-                  return (
-                    <button key={p.id} type="button" onClick={() => { setQ(p.part_number); run(p.part_number, includeClosed); }}
-                      title={n ? `${n} work order${n === 1 ? "" : "s"}` : "No work order"}
-                      className={`rounded border px-1.5 py-0.5 text-[11px] font-bold ${n ? "border-indigo-300 text-indigo-700 dark:border-indigo-500/40 dark:text-indigo-300" : "border-zinc-200 text-zinc-400 dark:border-zinc-700"}`}>
-                      {p.part_number}{n ? ` · ${n}` : ""}
-                    </button>
-                  );
-                })}
-              </div>
               {data.parts.length === 1 && data.parts[0].description ? ` — ${data.parts[0].description}` : ""}
               {data.parts.length === 1 && data.parts[0].grade ? ` · ${data.parts[0].grade}` : ""}
             </div>
@@ -250,10 +273,7 @@ function Inner() {
                   {th("Order qty", "order_qty", "text-right")}
                   {th("WO qty", "wo_qty", "text-right")}
                   {th("Current stage", "current_stage", "", (
-                    <select value={f.stage} onChange={(e) => setF({ ...f, stage: e.target.value })} className={`${FIELD} h-6 w-28`}>
-                      <option value="">All stages</option>
-                      {Object.entries(STAGE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                    </select>
+                    <StageMulti value={f.stage} onChange={(stage) => setF({ ...f, stage })} />
                   ))}
                   {th("Where the pieces are")}
                   {th("Commitment date", "commitment_date")}
