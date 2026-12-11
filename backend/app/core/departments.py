@@ -107,3 +107,20 @@ def assert_user_may_post_at(user: User, stage: Optional[str], action: str) -> No
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"You can only {action} at your own stage ({label}), not at '{stage}'.",
         )
+
+
+def assert_scm_stage(user: User, stage: Optional[str], action: str) -> None:
+    """SCM runs SP (subcontracting), so an SCM user may record production / move material at SP, and only there.
+    The lock applies when every role the user holds is SCM or a stage role; any other role (Admin, Production Manager,
+    CEO, Planner ...) lifts it, exactly as for the stage roles."""
+    roles = [r for r in (user.role, getattr(user, "secondary_role", None)) if r is not None]
+    if UserRole.SCM not in roles or any(r != UserRole.SCM and r not in STAGES_OF_ROLE for r in roles):
+        return
+    allowed = {"SP"}
+    for r in roles:
+        allowed |= STAGES_OF_ROLE.get(r, frozenset())
+    if normalize_stage(stage) not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"SCM can only {action} at SP (subcontracting), not at '{stage}'.",
+        )

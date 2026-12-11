@@ -404,3 +404,42 @@ def test_f2_partial_in_house_and_vendor_dispatch(db):
 
 
 
+
+
+def test_old_approval_does_not_cover_a_new_pending_batch(db):
+    """Pieces that came back to a stage (moved back, entered again) sit under a NEW pending ticket. An older APPROVED ticket
+    for the same quantity must not let them move on before Quality reviews the new one."""
+    wo = _setup_test_wo(db, qty=20)
+    ProductionService.record_stage_production(db, RecordStageProductionRequest(
+        wo_number=wo.wo_number, stage="F1", good_qty=7, rejected_quantity=0, operator_name="Op"))
+    first = db.query(MRBReview).filter(MRBReview.work_order_id == wo.id, MRBReview.stage == "F1").one()
+    first.status, first.verified_ok_qty = "APPROVED", 7
+    db.commit()
+    # 7 more are entered (the pieces were moved back and are entered again): a new ticket, pending
+    ProductionService.record_stage_production(db, RecordStageProductionRequest(
+        wo_number=wo.wo_number, stage="F1", good_qty=7, rejected_quantity=0, operator_name="Op"))
+    pending = db.query(MRBReview).filter(MRBReview.work_order_id == wo.id, MRBReview.stage == "F1", MRBReview.status == "PENDING").count()
+    assert pending == 1
+    s = MRBService.get_stage_mrb_summary(db, wo.id, "F1", onhand_qty=7, already_moved=0)
+    assert s["lock_status"] == "LOCKED" and s["approved_movable_qty"] == 0
+    # once the pending ticket is approved the pieces are free to move
+    t = db.query(MRBReview).filter(MRBReview.work_order_id == wo.id, MRBReview.status == "PENDING").one()
+    t.status, t.verified_ok_qty = "APPROVED", 7
+    db.commit()
+    s = MRBService.get_stage_mrb_summary(db, wo.id, "F1", onhand_qty=7, already_moved=0)
+    assert s["lock_status"] == "UNLOCKED" and s["approved_movable_qty"] == 7
+
+
+def test_scm_may_work_at_sp_only():
+    from fastapi import HTTPException
+    from app.core.departments import assert_scm_stage
+    from app.models.user import UserRole
+
+    class U:  # noqa: D401
+        def __init__(self, role, secondary=None):
+            self.role, self.secondary_role = role, secondary
+    assert_scm_stage(U(UserRole.SCM, UserRole.SCM), "SP", "record production")
+    with pytest.raises(HTTPException) as e:
+        assert_scm_stage(U(UserRole.SCM), "F3", "move material")
+    assert e.value.status_code == 403
+    assert_scm_stage(U(UserRole.SCM, UserRole.ADMIN), "F3", "move material")   # another role lifts the lock

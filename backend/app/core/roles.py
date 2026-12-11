@@ -50,6 +50,7 @@ PRODUCTION_ENTRY_ROLES = (
     UserRole.MACHINE_OPERATOR, UserRole.OPERATOR,
     UserRole.PLANNER, UserRole.SALES, UserRole.DISPATCH,
     UserRole.CEO,
+    UserRole.SCM,        # SP (subcontracting) is run by SCM: entries are locked to SP, see departments.assert_scm_stage
 ) + PRODUCTION_STAGE_ROLES
 
 # Physical material movement between stages:
@@ -60,6 +61,7 @@ MATERIAL_MOVEMENT_ROLES = (
     UserRole.MACHINE_OPERATOR, UserRole.OPERATOR,
     UserRole.PLANNER, UserRole.SALES, UserRole.DISPATCH,
     UserRole.CEO,
+    UserRole.SCM,        # SP only, see departments.assert_scm_stage
 ) + PRODUCTION_STAGE_ROLES
 
 # QA disposition APPROVAL: authorizing SCRAP / DEVIATION_ACCEPT, and closing/updating

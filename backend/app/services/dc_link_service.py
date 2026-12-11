@@ -42,7 +42,7 @@ from app.models.production_movement import StageWIP
 from app.models.user import User, UserRole
 from app.models.vendor import VendorDispatch
 from app.models.work_order import WORoute, WorkOrder
-from app.services.oms_integration_service import match_route_stage
+from app.services.oms_integration_service import OMSIntegrationService, match_route_stage
 from app.services.vendor_trip_service import COMPLETED, UNPROCESSED, VendorTripService, _remaining, is_scm
 
 SERVICE_USER_EMAIL = "dc-integration@system.vspl"
@@ -660,9 +660,29 @@ class DcLinkService:
         if trip is None:
             raise _bad("The vendor trip for this dispatch is not open in OMS.", status.HTTP_409_CONFLICT)
         qty = int(dispatched_qty or 0)
-        if qty != trip.dispatched_qty:
-            raise _bad(f"Security dispatched {qty} pcs, but {trip.dispatched_qty} pcs were sent from the gate in OMS. "
+        if qty <= 0:
+            raise _bad("dispatched_qty must be more than zero.")
+        if qty > trip.dispatched_qty:
+            raise _bad(f"Security dispatched {qty} pcs, but only {trip.dispatched_qty} pcs were sent from the gate in OMS. "
                        f"Ask the gate to cancel and send again with the right quantity.", status.HTTP_409_CONFLICT)
+        if qty < trip.dispatched_qty:
+            # The vehicle really left with fewer pieces than the gate planned (a split load, a second DC for the rest). The
+            # security record is what physically left, so the trip shrinks to it and the rest stay at the gate, free to be
+            # sent again. Refusing here (the old 409) left the DC unable to ever send its return and close.
+            if (trip.received_qty or 0) > 0 or (trip.scrap_qty or 0) > 0:
+                raise _bad(f"Security dispatched {qty} pcs, but this trip already has returns recorded against "
+                           f"{trip.dispatched_qty} pcs.", status.HTTP_409_CONFLICT)
+            was = trip.dispatched_qty
+            trip.dispatched_qty = qty
+            i.qty = qty
+            wo = db.query(WorkOrder).filter(WorkOrder.id == trip.work_order_id).first()
+            db.add(AuditLog(user_name="DC Software", action="VENDOR_TRIP_QTY_REDUCED_BY_DC", entity="WorkOrder",
+                            entity_id=wo.wo_number if wo else "", old_value=f"{was} pcs planned at the gate (DC #{dc})",
+                            new_value=f"{qty} pcs left through security",
+                            details=f"{was - qty} pcs stay at {trip.dispatch_stage}."))
+            db.flush()
+            if wo is not None:
+                OMSIntegrationService.recompute_work_order(db, wo)
         try:
             if i.status == "PLANNED":                           # the dc-created message was lost: adopt the DC now
                 DcLinkService._adopt_dc(db, i, dc, (vendor_name or "").strip() or None, None)

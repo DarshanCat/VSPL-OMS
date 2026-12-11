@@ -492,6 +492,11 @@ class MRBService:
         # Approved pieces still sitting on-hand (not yet transferred downstream)
         approved_movable = max(total_approved_good - already_moved, 0)
         approved_movable = min(approved_movable, onhand_qty)
+        # Pieces in a still-pending ticket are on hand and unreviewed, so they can never move. Earlier approvals must not
+        # cover them: when pieces come back to a stage (moved back, re-entered) an old APPROVED ticket would otherwise let
+        # the new, unreviewed batch go on to the next gate.
+        if pending_tickets:
+            approved_movable = min(approved_movable, max(onhand_qty - total_pending_good, 0))
 
         if len(pending_tickets) > 0 and approved_movable <= 0:
             lock_status = "LOCKED"

@@ -126,7 +126,7 @@ export function resolveWorkspace(roles: (string | null | undefined)[]): Workspac
       label: "SCM",
       home: "/production/vendor",
       hrefs: [
-        "/my-work", "/production/entry", "/production/vendor", "/production/tracking",
+        "/my-work", "/production/entry", "/production/move", "/production/vendor", "/production/tracking",
         "/packing", "/bsr", "/dispatch",
         "/sales/po-cycle", "/accounts/payments", "/accounts/invoices",
         "/oms", "/reports/sales-ops", "/reports",
