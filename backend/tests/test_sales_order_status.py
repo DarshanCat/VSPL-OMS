@@ -277,3 +277,21 @@ def test_bda_oar_by_plan_month(env):
     wb = load_workbook(io.BytesIO(svc.export_by_customer(env.db, today=today)))
     rows = [r for r in wb["By month"].iter_rows(min_row=3, values_only=True) if r[0] == "Cust"]
     assert [r[1] for r in rows] == ["Nov-2026", "Dec-2026", "Jan-2027"] and rows[2][5] == 1 and rows[2][7] == 600.0
+
+
+def test_single_customer_excel_has_dates_beside_the_month(env):
+    _po(env, "PO-1", 100, 10.0, date(2026, 11, 1))
+    o = _order(env, "PO-1", 60, date(2026, 12, 20), ref="OAR-1")
+    o.commitment_date, o.revised_commitment_date = date(2026, 12, 15), date(2027, 1, 10)
+    env.db.commit()
+    ws = load_workbook(io.BytesIO(svc.export_report(env.db, today=date(2026, 11, 26), customer="Cust")))["Details"]
+    heads = [c.value for c in ws[1]]
+    for h in ("Delivery Date", "Commitment Date", "Revised Commitment", "Plan Month", "Overdue", "PO line"):
+        assert h in heads, h
+    rows = {r[heads.index("Reference")]: r for r in ws.iter_rows(min_row=2, values_only=True)}
+    r = rows["OAR-1"]
+    assert r[heads.index("Commitment Date")].date() == date(2026, 12, 15) and r[heads.index("Revised Commitment")].date() == date(2027, 1, 10)
+    assert r[heads.index("Plan Month")] == "Jan-2027" and r[heads.index("OAR")] == "Done"
+    po = rows["PO-1"]
+    assert po[heads.index("Commitment Date")] is None and po[heads.index("Overdue")] == "Overdue" and po[heads.index("Plan Month")] == "Nov-2026"
+    assert ws.cell(2, heads.index("Commitment Date") + 1).number_format == "DD-MMM-YYYY"

@@ -511,13 +511,19 @@ def export_report(db: Session, include: Optional[List[str]] = None, today: Optio
     kpis = [("OPEN ORDERS", rep["total"]["count"], None), ("PENDING VALUE", rep["total"]["value"], INR_FORMAT),
             ("OVERDUE ORDERS", rep["overdue"]["count"], None), ("OVERDUE VALUE", rep["overdue"]["value"], INR_FORMAT)]
     periods = [{"cells": [b["label"], b["count"], b["value"], b["qty"]], "money": (3,)} for b in rep["buckets"]]
-    heads = ["Period", "Source", "Reference", "Customer", "PO / Schedule ref", "Part", "Part Description", "Pending Qty", "Unit Price", "Pending Value", "Delivery Date", "OAR"]
-    rows = [[label.get(it["bucket"], ""), src_name[it["source"]], it["ref"], it["customer"], it["po"], it["part"], it.get("description", ""), it["pending_qty"],
-             it["unit_price"], it["value"], date.fromisoformat(it["date"]) if it["date"] else None, _oar_label(it)] for it in rep["items"]]
+    heads = ["Period", "Source", "Reference", "Customer", "PO / Schedule ref", "PO line", "Part", "Part Description", "Pending Qty", "Unit Price",
+             "Pending Value", "Delivery Date", "Commitment Date", "Revised Commitment", "Plan Month", "Overdue", "OAR"]
+
+    def _iso(v):
+        return date.fromisoformat(v) if v else None
+    rows = [[label.get(it["bucket"], ""), src_name[it["source"]], it["ref"], it["customer"], it["po"], it["line_no"], it["part"], it.get("description", ""),
+             it["pending_qty"], it["unit_price"], it["value"], _iso(it["date"]), _iso(it["commitment_date"]), _iso(it["revised_commitment_date"]),
+             it["plan_month_label"], "Overdue" if it["overdue"] else "", _oar_label(it)] for it in rep["items"]]
     who = f" - {customer}" if customer else ""
     return _build_workbook("Sales Order Status" + who, f"As of {d.strftime('%d %b %Y')}  |  open pending orders by delivery month" + (f"  |  customer: {customer}" if customer else ""),
                            kpis, periods, ["Period", "Open Orders", "Pending Value", "Pending Qty"], heads, rows,
-                           [22, 20, 16, 30, 20, 18, 34, 12, 14, 16, 14, 22], {9: INR_FORMAT, 10: INR_FORMAT, 11: "DD-MMM-YYYY"},
+                           [22, 20, 16, 30, 20, 8, 18, 34, 12, 14, 16, 14, 16, 16, 12, 10, 22],
+                           {10: INR_FORMAT, 11: INR_FORMAT, 12: "DD-MMM-YYYY", 13: "DD-MMM-YYYY", 14: "DD-MMM-YYYY"},
                            "Pending value by delivery month")
 
 
