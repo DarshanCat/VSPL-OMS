@@ -3419,3 +3419,30 @@ export const rmBulkMap = async (b: { family_code: string; q?: string; mapping_st
 
 export interface RMPartRoute { part: string; codes_found: number; unmapped_codes: string[]; ambiguous: boolean; families: (RMFamily & { part_codes: string[] })[]; }
 export const rmPartRoute = async (part: string): Promise<RMPartRoute> => (await api.get("/api/v1/routing-master/part-route", { params: { part } })).data;
+
+
+// --- Customer production schedule (planning): a customer's OARs with a WO, per-stage plan vs actual dates ---
+export interface CustomerScheduleStage {
+  stage: string; key: string; sequence: number; planned_start: string | null; planned_end: string | null;
+  actual_end: string | null; done: boolean; status: string | null; late_days: number | null; plan_source: string | null;
+}
+export interface CustomerScheduleRow {
+  wo_number: string; status: string; current_stage: string | null; qty: number; oar_numbers: string[]; customer_po: string;
+  part_number: string; description: string; setup_number: string | null; commitment_date: string | null;
+  completes_on: string | null; slip_days: number | null; on_time: boolean | null; stages: CustomerScheduleStage[];
+}
+export interface CustomerSchedule {
+  customer: string; as_of: string; stage_order: string[]; include_closed: boolean; count: number; late_count: number; rows: CustomerScheduleRow[];
+}
+export async function getCustomerScheduleCustomers(includeClosed = false): Promise<{ customer: string; work_orders: number }[]> {
+  const { data } = await api.get("/api/v1/planning/customer-schedule/customers", { params: { include_closed: includeClosed } });
+  return data.customers;
+}
+export async function getCustomerSchedule(customer: string, includeClosed = false): Promise<CustomerSchedule> {
+  const { data } = await api.get("/api/v1/planning/customer-schedule", { params: { customer, include_closed: includeClosed } });
+  return data;
+}
+export async function downloadCustomerScheduleExcel(customer: string, includeClosed = false): Promise<void> {
+  const safe = customer.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 40) || "customer";
+  await downloadFile(`/api/v1/planning/customer-schedule/export.xlsx?customer=${encodeURIComponent(customer)}&include_closed=${includeClosed}`, `schedule_${safe}.xlsx`);
+}

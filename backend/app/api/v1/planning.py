@@ -1,15 +1,17 @@
 from typing import Dict
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
 from app.core.database import get_db
+from app.core.gate_scope import deny_if_supervisor
 from app.core.roles import PLANNING_ROLES
 from app.models.audit import AuditLog
 from app.models.planning import StageLeadTime
 from app.models.user import User
+from app.services import customer_schedule_service as customer_schedule
 from app.services.stage_plan_service import EDITABLE_STAGES, STAGE_LEAD_DAYS, load_lead_days
 
 router = APIRouter(prefix="/api/v1/planning", tags=["planning"])
@@ -67,3 +69,29 @@ def update_lead_times(
         ))
         db.commit()
     return _current(db)
+
+
+# ------------------------------------------------------------------ customer production schedule
+@router.get("/customer-schedule/customers")
+def customer_schedule_customers(include_closed: bool = False, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Customers that have Work Orders (for the picker), with how many."""
+    deny_if_supervisor(user)
+    return {"customers": customer_schedule.customers(db, include_closed)}
+
+
+@router.get("/customer-schedule")
+def customer_schedule_report(customer: str = Query(..., min_length=1), include_closed: bool = False,
+                             db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """One customer's OARs that already have a Work Order: part, commitment date and the planned / actual finish of every stage."""
+    deny_if_supervisor(user)
+    return customer_schedule.build(db, customer, include_closed)
+
+
+@router.get("/customer-schedule/export.xlsx")
+def customer_schedule_export(customer: str = Query(..., min_length=1), include_closed: bool = False,
+                             db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    deny_if_supervisor(user)
+    content = customer_schedule.export(db, customer, include_closed)
+    safe = "".join(ch if ch.isalnum() else "_" for ch in customer)[:40] or "customer"
+    return Response(content=content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="schedule_{safe}.xlsx"'})

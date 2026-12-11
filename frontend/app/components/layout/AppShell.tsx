@@ -210,6 +210,12 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ["admin", "planner"],
       },
       {
+        name: "Customer Schedule",
+        href: "/planning/customer-schedule",
+        icon: <CalendarRange className="h-4 w-4 text-orange-500" />,
+        roles: ["admin", "planner"],
+      },
+      {
         name: "Planning Table",
         href: "/planning/planning-table",
         icon: <GanttChartSquare className="h-4 w-4 text-orange-500" />,
