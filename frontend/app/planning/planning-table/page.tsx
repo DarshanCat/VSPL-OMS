@@ -1,20 +1,21 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, GanttChartSquare, Loader2, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, GanttChartSquare, Loader2, RefreshCw, Search, X } from "lucide-react";
 import { AppShell } from "@/app/components/layout/AppShell";
 import {
-  getSetupDetail, listSetups, planningErrorText, PlanGate, PlanWorkOrder, SetupDetail, SetupSummary, updateWorkOrderPlan,
+  getSetupDetail, listSetups, planningErrorText, PlanGate, PlanStatus, PlanWorkOrder, SetupDetail, SetupSummary, updateWorkOrderPlan,
 } from "@/lib/api";
-import { fmtDay, fmtDayYear, gateTone, GateTone, PlanStatusChip, TONE_LABEL } from "@/app/components/planning/PlanUi";
+import { fmtDay, fmtDayYear, gateTone, GateTone, PlanStatusChip, STATUS_LABEL, TONE_LABEL } from "@/app/components/planning/PlanUi";
 
 // Planning table (SAP PP style): work orders as rows grouped under their setup, a fixed left block of
 // order data, and one bar per gate on a day scale to the right. Reads the same setup data as the Setups
 // page and saves through the same plan endpoint (with a reason), so nothing new is stored.
 
-const DAY_W = 30;            // px per day
+const DAY_W = 36;            // px per day
+const MIN_BAR = 46;          // a bar is never narrower than its label
 const LEFT_W = 400;          // px of the fixed order columns
-const ROW_H = 44;
+const ROW_H = 56;            // two lanes: neighbouring gates that share a day sit one above the other
 
 const BAR: Record<GateTone, string> = {
   done: "bg-emerald-500 border-emerald-700 text-white",
@@ -38,6 +39,9 @@ export default function PlanningTablePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [q, setQ] = useState("");
+  const [statusF, setStatusF] = useState<"" | PlanStatus>("");
+  const [stageF, setStageF] = useState("");
   const [edit, setEdit] = useState<{ wo: PlanWorkOrder; gate: PlanGate; closed: boolean } | null>(null);
 
   const load = useCallback(async () => {
@@ -59,6 +63,28 @@ export default function PlanningTablePage() {
   useEffect(() => { load(); }, [load]);
 
   const today = toDay(new Date().toISOString().slice(0, 10));
+
+  // Filters: free text (WO, part, customer, PO, OAR), plan status, and the stage a work order is at now.
+  const stageOptions = useMemo(() => {
+    const set = new Set<string>();
+    blocks.forEach((b) => b.wos.forEach((w) => w.current_stage && set.add(w.current_stage)));
+    return Array.from(set).sort();
+  }, [blocks]);
+  const shown = useMemo(() => {
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return blocks
+      .map((b) => ({
+        setup: b.setup,
+        wos: b.wos.filter((w) => {
+          if (statusF && w.plan_status !== statusF) return false;
+          if (stageF && w.current_stage !== stageF) return false;
+          if (!terms.length) return true;
+          const hay = [w.wo_number, w.part_number, w.part_name, w.customer_name, w.customer_po, w.oar_number, b.setup.setup_number].join(" ").toLowerCase();
+          return terms.every((t) => hay.includes(t));
+        }),
+      }))
+      .filter((b) => b.wos.length > 0);
+  }, [blocks, q, statusF, stageF]);
 
   // Visible day range: earliest gate start to latest gate end / commitment, with a margin.
   const [minD, maxD] = useMemo(() => {
@@ -89,7 +115,8 @@ export default function PlanningTablePage() {
     return out;
   }, [dayCells]);
 
-  const totalWos = blocks.reduce((n, b) => n + b.wos.length, 0);
+  const allWos = blocks.reduce((n, b) => n + b.wos.length, 0);
+  const totalWos = shown.reduce((n, b) => n + b.wos.length, 0);
 
   return (
     <AppShell>
@@ -121,6 +148,28 @@ export default function PlanningTablePage() {
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-72">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-zinc-400" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Work order, part, customer, PO or OAR…" aria-label="Search work orders"
+              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 py-2 pl-8 pr-2 text-xs" />
+          </div>
+          <select value={statusF} onChange={(e) => setStatusF(e.target.value as "" | PlanStatus)} aria-label="Plan status"
+            className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-700 dark:text-zinc-200">
+            <option value="">All plan statuses</option>
+            {(Object.keys(STATUS_LABEL) as PlanStatus[]).map((k) => <option key={k} value={k}>{STATUS_LABEL[k]}</option>)}
+          </select>
+          <select value={stageF} onChange={(e) => setStageF(e.target.value)} aria-label="Current stage"
+            className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-700 dark:text-zinc-200">
+            <option value="">Any current stage</option>
+            {stageOptions.map((st) => <option key={st} value={st}>At {st}</option>)}
+          </select>
+          {(q || statusF || stageF) && (
+            <button type="button" onClick={() => { setQ(""); setStatusF(""); setStageF(""); }} className="text-xs font-bold text-orange-700 hover:underline">Clear filters</button>
+          )}
+          <span className="text-[11px] text-zinc-500">{totalWos} of {allWos} work orders</span>
+        </div>
+
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500 dark:text-zinc-400">
           {(["done", "prog", "plan", "risk", "late"] as GateTone[]).map((t) => (
             <span key={t} className="inline-flex items-center gap-1.5">
@@ -146,7 +195,7 @@ export default function PlanningTablePage() {
           <div className="flex items-center justify-center gap-2 p-10 text-xs text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading planning table...</div>
         ) : totalWos === 0 ? (
           <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 p-10 text-center text-xs text-zinc-500">
-            No work orders in the open setups yet. <Link href="/planning/setups" className="font-bold text-orange-700 hover:underline">Open Setups</Link> to create one.
+            {allWos > 0 ? "No work order matches these filters." : "No work orders in the open setups yet."} <Link href="/planning/setups" className="font-bold text-orange-700 hover:underline">Open Setups</Link> to create one.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
@@ -176,7 +225,7 @@ export default function PlanningTablePage() {
                 </div>
               </div>
 
-              {blocks.map((b) => (
+              {shown.map((b) => (
                 <div key={b.setup.setup_number}>
                   {/* setup group row */}
                   <div className="flex border-b border-zinc-200 dark:border-zinc-800 bg-sky-50 dark:bg-sky-950/30">
@@ -206,19 +255,19 @@ export default function PlanningTablePage() {
                             <div className="h-3 w-3 rotate-45 bg-violet-600 border border-white dark:border-zinc-900" />
                           </div>
                         )}
-                        {w.gates.map((g) => {
+                        {w.gates.map((g, gi) => {
                           const end = g.planned_end ? toDay(g.planned_end) : null;
                           if (end === null) return null;
                           const start = g.planned_start ? toDay(g.planned_start) : end;
                           const left = x(Math.min(start, end));
-                          const width = (Math.abs(end - start) + 1) * DAY_W;
+                          const width = Math.max((Math.abs(end - start) + 1) * DAY_W, MIN_BAR);
                           const tone = gateTone(g);
                           return (
                             <button key={g.stage} type="button"
                               onClick={() => setEdit({ wo: w, gate: g, closed: b.setup.status === "CLOSED" })}
                               title={`${g.stage}: ${fmtDay(g.planned_start)} to ${fmtDay(g.planned_end)} · ${TONE_LABEL[tone]}${g.flag === "LATE" ? ` +${g.days_late}d` : ""}`}
-                              className={`absolute z-[2] h-6 rounded border text-[10px] font-extrabold leading-none flex items-center justify-center overflow-hidden whitespace-nowrap shadow-sm hover:brightness-95 ${BAR[tone]}`}
-                              style={{ left: left + 1, width: width - 2, top: (ROW_H - 24) / 2 }}>
+                              className={`absolute z-[2] h-[22px] rounded border text-[10px] font-extrabold leading-none flex items-center justify-center overflow-hidden whitespace-nowrap shadow-sm hover:brightness-95 ${BAR[tone]}`}
+                              style={{ left: left + 1, width: width - 2, top: gi % 2 === 0 ? 5 : ROW_H / 2 + 1 }}>
                               {g.stage}
                             </button>
                           );

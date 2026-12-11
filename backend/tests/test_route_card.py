@@ -29,13 +29,13 @@ def test_header_and_gate_rows(env):
     wo = mkwo(env, "WO-RC1", qty=8, setup=s, heats=["H-1", "H-2"], planned={"F1": (d(1), d(2)), "FI": (d(5), d(6))})
     card = build_route_card(env.db, "WO-RC1")
     assert card["wo_number"] == "WO-RC1" and card["wo_type"] == "Regular"
-    assert card["fg_qty"] == 8 and card["rc_qty"] == 8 and card["is_draft"] is False
+    assert card["fg_qty"] == 8 and card["rc_qty"] is None and card["is_draft"] is False
     assert card["po_numbers"] == ["PO-WO-RC1"] and card["setup_number"] == "S-RC1"
     assert card["heat_numbers"] == ["H-1", "H-2"]
     assert card["unique_production_code"] == card["internal_part_number"]
     assert card["die_id"] is None and card["bath_no"] is None and card["bin_id"] is None
     gates = [g["gate"] for g in card["gates"]]
-    assert gates and "DISPATCH" not in gates                      # dispatch is not printed
+    assert gates and gates[-1] == "DISPATCH"                      # every gate of the route is printed, Dispatch last
     assert _gate(card, "F1")["start_date"] == d(1).isoformat()
     assert _gate(card, "F1")["responsibility"] is None            # roles come with the org chart
     assert _gate(card, "F1")["part_route"] == "IN_HOUSE"

@@ -34,8 +34,7 @@ GATE_LABELS = {
     "BSR": "BSR",
     "DISPATCH": "Dispatch",
 }
-# Dispatch has its own flow and is not printed on the card.
-HIDDEN_GATES = {"DISPATCH"}
+HIDDEN_GATES: set = set()          # every stage on the work order's route is printed, Dispatch included
 ACTIVE_TRIP_STATUSES = ("AT_VENDOR", "PARTIALLY_RECEIVED")
 
 
