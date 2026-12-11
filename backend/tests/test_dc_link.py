@@ -473,28 +473,16 @@ def test_out_of_order_and_impossible_events_are_refused_with_409(link):
     assert fresh(e, i).status == "DC_CREATED" and e.db.query(DcIntegrationEvent).count() == 1
 
 
-def test_security_cannot_dispatch_more_than_was_sent(link):
-    e = link
-    i = plan(e, qty=10)
-    fulfilled(e, i)
-    with refused(409, "cancel and send again"):
-        dispatched(e, i, qty=11)
-    j = fresh(e, i)
-    assert j.status == "DC_CREATED" and j.out_at is None and e.db.query(DcIntegrationEvent).count() == 1
-    assert dispatched(e, i, qty=10, ev="retry")["status"] == "AT_VENDOR"
-
-
-def test_security_dispatching_fewer_pieces_shrinks_the_trip_instead_of_a_409(link):
-    """The vehicle left with 7 of the 10 planned: that is what is at the vendor. The DC must not be stuck on a 409."""
+def test_security_out_quantity_that_differs_from_the_pieces_is_noted_not_refused(link):
+    """Stores type the DC's outward quantity (raw material / lots); OMS keeps the gate's piece count. Not a 409."""
     e = link
     i = plan(e, qty=10)
     fulfilled(e, i)
     assert dispatched(e, i, qty=7)["status"] == "AT_VENDOR"
     j = fresh(e, i)
-    assert j.qty == 7
     t = e.db.query(VendorDispatch).filter(VendorDispatch.id == j.trip_id).one()
-    assert t.dispatched_qty == 7 and t.status == "AT_VENDOR"
-    assert wip(e, "F1").inproc_qty == QTY - 7                                   # the other 3 are back at the gate
+    assert j.qty == 10 and t.dispatched_qty == 10 and t.status == "AT_VENDOR"       # the trip is NOT shrunk
+    assert wip(e, "F1").inproc_qty == QTY - 10
 
 
 def test_two_dispatches_cannot_share_a_dc_number(link):
