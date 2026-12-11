@@ -165,7 +165,7 @@ def test_customer_filter_and_one_sheet_per_customer(env):
     ws = load_workbook(io.BytesIO(svc.export_report(env.db, today=today, customer="Cust")))["Details"]
     assert ws.max_row == 2
     wb = load_workbook(io.BytesIO(svc.export_by_customer(env.db, today=today)))
-    assert wb.sheetnames[:2] == ["Summary", "All open lines"] and len(wb.sheetnames) == 4
+    assert wb.sheetnames[:3] == ["Summary", "By month", "All open lines"] and len(wb.sheetnames) == 5
     assert "Other Co" in " ".join(wb.sheetnames).replace("Other CoLtd", "Other Co")   # unsafe sheet characters are dropped
     assert wb["Summary"].max_row == 7                      # header on row 4, two customers, then the all-customers total
 
@@ -247,5 +247,33 @@ def test_bda_oar_breakdown_per_customer_and_excel(env):
     dh = [x.value for x in det[1]]
     assert dh[:3] == ["Customer", "PO", "PO line"] and "OAR No." in dh and "Overdue" in dh
     rows_x = list(det.iter_rows(min_row=2, values_only=True))
-    assert any(r[9] == "OAR-1" and r[10] == "Done" for r in rows_x)
-    assert any(r[1] == "PO-1" and r[11] == "Overdue" and r[10].startswith("Partly") for r in rows_x)
+    assert any(r[12] == "OAR-1" and r[13] == "Done" for r in rows_x)
+    assert any(r[1] == "PO-1" and r[14] == "Overdue" and r[13].startswith("Partly") for r in rows_x)
+
+
+def test_bda_oar_by_plan_month(env):
+    """Month-wise split uses the revised commitment date, else the commitment date, else the delivery / required date."""
+    today = date(2026, 11, 26)
+    _po(env, "PO-1", 100, 10.0, date(2026, 11, 1))
+    o1 = _order(env, "PO-1", 60, date(2026, 12, 20), ref="OAR-1")          # commitment Dec -> revised to Jan
+    o1.commitment_date, o1.revised_commitment_date = date(2026, 12, 15), date(2027, 1, 10)
+    _po(env, "PO-2", 50, 20.0, date(2026, 12, 30))
+    _po(env, "PO-3", 30, 5.0, date(2027, 1, 5))
+    o3 = _order(env, "PO-3", 30, date(2027, 3, 1), ref="OAR-3")             # commitment Dec, delivery date is later
+    o3.commitment_date = date(2026, 12, 20)
+    env.db.commit()
+    rep = svc.build_report(env.db, today=today)
+    cells = {(c["customer"], c["month"]): c for c in rep["oar_by_month"]}
+    dec, jan, nov = cells[("Cust", "2026-12")], cells[("Cust", "2027-01")], cells[("Cust", "2026-11")]
+    assert (dec["done"]["count"], dec["done"]["qty"], dec["done"]["value"]) == (1, 30, 150.0)        # OAR-3 by commitment date
+    assert (dec["not_done"]["count"], dec["not_done"]["value"]) == (1, 1000.0)                          # PO-2 line, no OAR
+    assert (jan["done"]["count"], jan["done"]["value"]) == (1, 600.0) and jan["not_done"]["count"] == 0  # OAR-1 by revised date
+    assert (nov["done"]["count"], nov["not_done"]["count"], nov["not_done"]["value"]) == (0, 1, 400.0)   # PO-1 remainder
+    allc = {c["month"]: c for c in rep["oar_by_month"] if c["customer"] is None}
+    assert allc["2026-12"]["total"]["value"] == dec["total"]["value"] and set(allc) >= {"2026-11", "2026-12", "2027-01"}
+    assert dec["done"]["pct_value"] + dec["not_done"]["pct_value"] == 100.0
+    row = next(i for i in rep["items"] if i["oar_number"] == "OAR-1")
+    assert (row["commitment_date"], row["revised_commitment_date"], row["plan_month"], row["plan_month_label"]) == ("2026-12-15", "2027-01-10", "2027-01", "Jan-2027")
+    wb = load_workbook(io.BytesIO(svc.export_by_customer(env.db, today=today)))
+    rows = [r for r in wb["By month"].iter_rows(min_row=3, values_only=True) if r[0] == "Cust"]
+    assert [r[1] for r in rows] == ["Nov-2026", "Dec-2026", "Jan-2027"] and rows[2][5] == 1 and rows[2][7] == 600.0

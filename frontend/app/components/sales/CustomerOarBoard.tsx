@@ -1,14 +1,14 @@
 "use client";
 import React, { useMemo, useState } from "react";
 import { Card, Column, DataTable, dmy, inrCompact, inrFull } from "@/app/components/sales/SalesUi";
-import type { CustomerOarRow, OarBucket, SalesOrderStatus, SalesStatusItem } from "@/lib/api";
+import type { CustomerOarRow, OarBucket, OarMonthCell, SalesOrderStatus, SalesStatusItem } from "@/lib/api";
 
 // BDA view: for every customer, the pending value split into "OAR done" (an accepted order, still to dispatch) and
 // "OAR pending" (PO line / schedule pieces with no OAR yet). Every figure opens the detailed lines below it.
 // Read-only: it only reshapes what the Sales Order Status report already returns.
 
 type Kind = "all" | "done" | "pending" | "overdue";
-type Drill = { customer: string | null; kind: Kind; oar?: string };   // customer null = every customer
+type Drill = { customer: string | null; kind: Kind; oar?: string; month?: string; monthLabel?: string };   // customer null = every customer
 
 const KIND_LABEL: Record<Kind, string> = { all: "All open lines", done: "OAR done", pending: "OAR pending", overdue: "Overdue" };
 const n0 = (x: number) => x.toLocaleString("en-IN");
@@ -28,8 +28,85 @@ function Fig({ b, tone, onClick, label }: { b: OarBucket; tone: string; onClick:
   );
 }
 
+/** Month-wise: for one customer (or all), how many OARs are done and how many lines are pending in each plan month. */
+function MonthCard({ cells, customers, value, onPick, onOpen }: {
+  cells: OarMonthCell[]; customers: string[]; value: string; onPick: (c: string) => void;
+  onOpen: (month: string, label: string, kind: Kind) => void;
+}) {
+  const mine = cells.filter((c) => (value ? c.customer === value : c.customer === null));
+  const tot = mine.reduce((a, c) => ({
+    count: a.count + c.total.count, qty: a.qty + c.total.qty, value: a.value + c.total.value,
+    dc: a.dc + c.done.count, dq: a.dq + c.done.qty, dv: a.dv + c.done.value,
+    nc: a.nc + c.not_done.count, nq: a.nq + c.not_done.qty, nv: a.nv + c.not_done.value, od: a.od + c.overdue_count,
+  }), { count: 0, qty: 0, value: 0, dc: 0, dq: 0, dv: 0, nc: 0, nq: 0, nv: 0, od: 0 });
+  const Btn = ({ children, onClick, off }: { children: React.ReactNode; onClick: () => void; off?: boolean }) => (
+    <button type="button" onClick={onClick} disabled={off} className={`rounded-lg px-2 py-1 text-right leading-tight ${off ? "cursor-default opacity-40" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>{children}</button>
+  );
+  const part = (count: number, qty: number, val: number, p: number | undefined, tone: string, onClick: () => void) => (
+    <Btn onClick={onClick} off={count === 0}>
+      <span className={`block text-sm font-extrabold tabular-nums ${tone}`}>{n0(count)} <span className="text-[10px] font-semibold text-zinc-500">{count === 1 ? "line" : "lines"}</span></span>
+      <span className="block text-[11px] font-semibold tabular-nums text-zinc-700 dark:text-zinc-200" title={inrFull(val)}>{inrCompact(val)} · {n0(qty)} pcs</span>
+      {p !== undefined && <span className="block text-[10px] tabular-nums text-zinc-500">{pct(p)}</span>}
+    </Btn>
+  );
+  return (
+    <Card
+      title="OARs by plan month"
+      hint="Month each line is planned for: revised commitment date, else the commitment date the team assigned, else the delivery / required date (PO lines and schedules). Click a figure for the lines."
+      right={
+        <select value={value} onChange={(e) => onPick(e.target.value)} aria-label="Customer for the month-wise view"
+          className="no-print max-w-[16rem] rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950">
+          <option value="">All customers</option>
+          {customers.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+      }
+    >
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-xs">
+          <thead>
+            <tr className="border-b border-zinc-200 text-[10px] uppercase tracking-wider text-zinc-500 dark:border-zinc-800">
+              <th className="px-3 py-2 text-left font-bold">Month</th>
+              <th className="px-3 py-2 text-right font-bold">Open lines</th>
+              <th className="px-3 py-2 text-right font-bold">Pending value</th>
+              <th className="px-3 py-2 text-right font-bold text-emerald-600">OAR done</th>
+              <th className="px-3 py-2 text-right font-bold text-rose-600">OAR pending</th>
+              <th className="px-3 py-2 text-right font-bold text-red-600">Overdue</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {mine.map((c) => (
+              <tr key={c.month} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/30">
+                <td className="px-3 py-2 font-bold">
+                  <button type="button" onClick={() => onOpen(c.month, c.label, "all")} className="text-blue-700 hover:underline dark:text-blue-300">{c.label}</button>
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">{n0(c.total.count)}</td>
+                <td className="px-3 py-2 text-right font-bold tabular-nums" title={inrFull(c.total.value)}>{inrCompact(c.total.value)}<span className="block text-[10px] font-normal text-zinc-500">{n0(c.total.qty)} pcs</span></td>
+                <td className="px-1 py-1">{part(c.done.count, c.done.qty, c.done.value, c.done.pct_value, "text-emerald-600", () => onOpen(c.month, c.label, "done"))}</td>
+                <td className="px-1 py-1">{part(c.not_done.count, c.not_done.qty, c.not_done.value, c.not_done.pct_value, "text-rose-600", () => onOpen(c.month, c.label, "pending"))}</td>
+                <td className="px-3 py-2 text-right tabular-nums font-semibold text-red-600">{c.overdue_count ? n0(c.overdue_count) : "—"}</td>
+              </tr>
+            ))}
+            {!mine.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-zinc-400">No open lines.</td></tr>}
+            {mine.length > 1 && (
+              <tr className="bg-zinc-50 font-bold dark:bg-zinc-800/50">
+                <td className="px-3 py-2">Total</td>
+                <td className="px-3 py-2 text-right tabular-nums">{n0(tot.count)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{inrCompact(tot.value)}<span className="block text-[10px] font-normal text-zinc-500">{n0(tot.qty)} pcs</span></td>
+                <td className="px-3 py-2 text-right tabular-nums text-emerald-600">{n0(tot.dc)} <span className="block text-[11px] text-zinc-700 dark:text-zinc-200">{inrCompact(tot.dv)} · {n0(tot.dq)} pcs</span></td>
+                <td className="px-3 py-2 text-right tabular-nums text-rose-600">{n0(tot.nc)} <span className="block text-[11px] text-zinc-700 dark:text-zinc-200">{inrCompact(tot.nv)} · {n0(tot.nq)} pcs</span></td>
+                <td className="px-3 py-2 text-right tabular-nums text-red-600">{tot.od ? n0(tot.od) : "—"}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
 export function CustomerOarBoard({ data }: { data: SalesOrderStatus }) {
   const [drill, setDrill] = useState<Drill | null>(null);
+  const [monthCust, setMonthCust] = useState<string>("");     // "" = all customers
   const board = data.oar_by_customer;
   const rows = board?.rows || [];
 
@@ -42,6 +119,7 @@ export function CustomerOarBoard({ data }: { data: SalesOrderStatus }) {
     if (!drill) return [];
     return data.items.filter((i) => {
       if (drill.customer !== null && (i.customer || "(no customer)") !== drill.customer) return false;
+      if (drill.month && (i.plan_month || "NODATE") !== drill.month) return false;
       if (drill.oar) return i.oar_number === drill.oar;
       if (drill.kind === "done") return !!i.oar_done;
       if (drill.kind === "pending") return !i.oar_done;
@@ -68,6 +146,16 @@ export function CustomerOarBoard({ data }: { data: SalesOrderStatus }) {
         </span>
       ),
     },
+    {
+      key: "commit", label: "Commitment", align: "right", value: (r) => r.revised_commitment_date || r.commitment_date || null,
+      render: (r) => (
+        <span className="whitespace-nowrap">
+          {r.commitment_date ? dmy(r.commitment_date) : <span className="text-zinc-400">—</span>}
+          {r.revised_commitment_date && <span className="block text-[10px] font-semibold text-amber-600">revised {dmy(r.revised_commitment_date)}</span>}
+        </span>
+      ),
+    },
+    { key: "month", label: "Plan month", value: (r) => r.plan_month || "", render: (r) => <span className="font-semibold">{r.plan_month_label || "—"}</span> },
     {
       key: "oarno", label: "OAR no.", value: (r) => r.oar_number || "",
       render: (r) => r.oar_number
@@ -98,7 +186,7 @@ export function CustomerOarBoard({ data }: { data: SalesOrderStatus }) {
     return (
       <tr className={`${strong ? "bg-zinc-50 dark:bg-zinc-800/50 font-bold" : "hover:bg-zinc-50/70 dark:hover:bg-zinc-800/30"} ${isActive ? "ring-1 ring-inset ring-blue-400" : ""}`}>
         <td className="px-3 py-2">
-          <button type="button" onClick={() => open({ customer: cust, kind: "all" })} className="text-left font-bold text-blue-700 hover:underline dark:text-blue-300" title="Show every open line">
+          <button type="button" onClick={() => { setMonthCust(cust ?? ""); open({ customer: cust, kind: "all" }); }} className="text-left font-bold text-blue-700 hover:underline dark:text-blue-300" title="Show every open line and the month-wise split">
             {r.customer}
           </button>
           <span className="block text-[10px] font-normal text-zinc-500">{n0(r.total.count)} open lines · {n0(r.oar_count)} {r.oar_count === 1 ? "OAR" : "OARs"} done</span>
@@ -153,13 +241,21 @@ export function CustomerOarBoard({ data }: { data: SalesOrderStatus }) {
         </div>
       </Card>
 
+      <MonthCard
+        cells={data.oar_by_month || []}
+        customers={rows.map((r) => r.customer)}
+        value={monthCust}
+        onPick={setMonthCust}
+        onOpen={(month, monthLabel, kind) => open({ customer: monthCust || null, kind, month, monthLabel })}
+      />
+
       <div id="bda-oar-detail" className="scroll-mt-4" />
       {drill && (
         <DataTable
-          title={`${drill.oar ? `OAR ${drill.oar}` : KIND_LABEL[drill.kind]} — ${drill.customer ?? "all customers"}`}
+          title={`${drill.oar ? `OAR ${drill.oar}` : KIND_LABEL[drill.kind]}${drill.monthLabel ? ` · ${drill.monthLabel}` : ""} — ${drill.customer ?? "all customers"}`}
           rows={detail}
           columns={columns}
-          filterLabel={`${drill.oar ? "One OAR" : KIND_LABEL[drill.kind]}${drill.customer ? ` · ${drill.customer}` : ""}`}
+          filterLabel={`${drill.oar ? "One OAR" : KIND_LABEL[drill.kind]}${drill.monthLabel ? ` · ${drill.monthLabel}` : ""}${drill.customer ? ` · ${drill.customer}` : ""}`}
           onClearFilter={() => setDrill(null)}
           rowKey={(r, i) => `${r.source}-${r.ref}-${r.part}-${i}`}
         />

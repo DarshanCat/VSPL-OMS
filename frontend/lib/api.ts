@@ -2799,6 +2799,10 @@ export interface SalesStatusItem {
   oar_done?: boolean;                             // true when the row is an accepted order (OAR)
   overdue?: boolean;                              // delivery date has passed
   line_no?: number | null;                        // position of the line within its PO
+  commitment_date?: string | null;                // commitment date assigned when the OAR was made
+  revised_commitment_date?: string | null;
+  plan_month?: string;                            // "YYYY-MM" (revised commitment, else commitment, else delivery date) or "NODATE"
+  plan_month_label?: string;                      // e.g. "Jan-2027"
   price_target?: PriceTarget | null;
   ref: string;
   customer: string;
@@ -2825,6 +2829,14 @@ export interface CustomerOarRow {
   not_done: OarBucket;    // PO lines / schedules whose pieces have no OAR yet
   oar_count: number;      // distinct OARs done
 }
+export interface OarMonthCell {
+  customer: string | null;   // null = all customers
+  month: string; label: string;
+  total: { count: number; qty: number; value: number };
+  done: { count: number; qty: number; value: number; pct_value?: number };
+  not_done: { count: number; qty: number; value: number; pct_value?: number };
+  overdue_count: number;
+}
 export interface SalesOrderStatus {
   as_of: string;
   buckets: SalesStatusBucket[];
@@ -2838,6 +2850,7 @@ export interface SalesOrderStatus {
   customer?: string | null;                       // the one customer the report is limited to
   customers?: CustomerTotal[];   // every customer with open orders
   oar_by_customer?: { rows: CustomerOarRow[]; total: CustomerOarRow };
+  oar_by_month?: OarMonthCell[];
   items: SalesStatusItem[];
 }
 
