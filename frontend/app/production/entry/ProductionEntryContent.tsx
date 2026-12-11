@@ -1491,8 +1491,8 @@ export function ProductionEntryContent() {
                                     onChange={(e) => setTargetReturnStage(e.target.value)}
                                     className="w-full rounded-xl border border-purple-300 dark:border-purple-800 bg-white dark:bg-zinc-900 px-3.5 py-2.5 text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-purple-500"
                                   >
-                                    {["F1", "F2", "F3", "SP", "FI", "PACKING"].filter((g, _i, all) => all.indexOf(g) >= all.indexOf(selectedStage)).map((g) => (
-                                      <option key={g} value={g}>{g === selectedStage ? `${g} (same gate)` : g}</option>
+                                    {["F1", "F2", "F3", "SP", "FI", "PACKING"].map((g) => (
+                                      <option key={g} value={g}>{g === selectedStage ? `${g} (same gate)` : (['F1','F2','F3','SP','FI','PACKING'].indexOf(g) < ['F1','F2','F3','SP','FI','PACKING'].indexOf(selectedStage) ? `${g} (earlier gate)` : g)}</option>
                                     ))}
                                   </select>
                                 </div>

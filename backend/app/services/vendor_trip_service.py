@@ -355,16 +355,19 @@ class VendorTripService:
         routes = db.query(WORoute).filter(WORoute.work_order_id == wo.id).order_by(WORoute.sequence).all()
         route_stages = [r.stage for r in routes]
 
-        # SCM enters the receive gate. Default: the gate the trip left from. Any LATER gate of the
-        # released route is allowed (e.g. F1 -> FI). A scrap-only return has no destination.
+        # SCM enters the receive gate. Default: the gate the trip left from. Any other gate of the
+        # released route is allowed, later (F1 -> FI) or earlier (FI -> F1, sent back for rework); never Dispatch.
+        # A scrap-only return has no destination.
         dest = None
+        backward = False
         if destination_stage and good > 0:
             d = match_route_stage(destination_stage, route_stages)
             if not d:
                 raise _bad(f"Stage '{destination_stage}' is not part of the route for WO '{wo.wo_number}'. Valid route: {' -> '.join(route_stages)}")
             if d != stage:
-                if d.upper() == "DISPATCH" or route_stages.index(d) < route_stages.index(stage):
-                    raise _bad(f"Pieces cannot be received at '{d}' from {stage}: choose {stage} or a later gate (not Dispatch).")
+                if d.upper() == "DISPATCH":
+                    raise _bad(f"Pieces cannot be received at '{d}' from {stage}: choose a gate of the route (not Dispatch).")
+                backward = route_stages.index(d) < route_stages.index(stage)
                 dest = d
 
         # The outcome follows from the receive gate; nobody is asked to decide it separately.
@@ -377,7 +380,8 @@ class VendorTripService:
         else:
             decision = MORE_WORK
 
-        counts_here = trip.source_state == UNPROCESSED and decision == MOVED_ON
+        # Pieces sent back to an EARLIER gate did not finish the gate they left: its work is not counted.
+        counts_here = trip.source_state == UNPROCESSED and decision == MOVED_ON and not backward
         if counts_here:
             if wo.status in (WOStatus.CLOSED, WOStatus.DISPATCHED) or wo.current_stage == "Completed":
                 raise _bad(f"Work Order '{wo.wo_number}' is completely dispatched; nothing more can be counted at {stage}.")
@@ -458,7 +462,8 @@ class VendorTripService:
                 movement_date=str(now.date()),
                 movement_time=now.strftime("%H:%M:%S"),
                 heat_number=wo.heat_number,
-                remarks=f"Inward from vendor '{trip.vendor_name}' (DC #{trip.dc_number}) straight to {dest}.",
+                remarks=f"Inward from vendor '{trip.vendor_name}' (DC #{trip.dc_number}) straight to {dest}"
+                        + (f" (an earlier gate than {stage}, chosen by SCM)." if backward else "."),
                 created_by=current_user.id if current_user else None,
             ))
 

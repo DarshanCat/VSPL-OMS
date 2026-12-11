@@ -27,7 +27,7 @@ class VendorTripCreateRequest(BaseModel):
 class VendorTripReturnRequest(BaseModel):
     good_qty: int = Field(0, ge=0)
     scrap_qty: int = Field(0, ge=0)
-    destination_stage: Optional[str] = Field(None, description="Receive gate entered by SCM: the gate the trip left from (default) or a later gate of the route")
+    destination_stage: Optional[str] = Field(None, description="Receive gate entered by SCM: the gate the trip left from (default) or any other gate of the route, later or earlier")
     inward_dc: Optional[str] = Field(None, max_length=100)
     remarks: Optional[str] = Field(None, max_length=1000)
 

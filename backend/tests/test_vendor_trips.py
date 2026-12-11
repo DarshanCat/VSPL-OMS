@@ -744,15 +744,31 @@ def test_scrap_only_return_with_a_destination_lands_nothing(env):
     counted_once(e)
 
 
-def test_cannot_land_at_an_earlier_gate(env):
+def test_scm_may_receive_at_an_earlier_gate(env):
     e = env
     entry(e, "F1", 10)
     approve(e, "F1")
     move(e, "F1", "F2", 10)
     send(e, "F2", 10, "DC-1")
-    with refused(text="later gate"):
-        ret(e, "DC-1", good=10, dest="F1")
-    counted_once(e)
+    ret(e, "DC-1", good=10, dest="F1")
+    assert wip(e, "F1").ent_qty >= 10 and trip(e, "DC-1").status == "RECEIVED"
+    with refused(text="not Dispatch"):
+        entry(e, "F1", 1)
+        send(e, "F1", 1, "DC-2", source="UNPROCESSED")
+        ret(e, "DC-2", good=1, dest="DISPATCH")
+
+
+def test_unprocessed_pieces_sent_back_to_an_earlier_gate_are_not_counted_as_work(env):
+    e = env
+    entry(e, "F1", 10)
+    approve(e, "F1")
+    move(e, "F1", "F2", 10)
+    entry(e, "F2", 4)
+    send(e, "F2", 4, "DC-1", source="UNPROCESSED")
+    before = wip(e, "F2").ok_qty
+    ret(e, "DC-1", good=4, dest="F1")
+    assert wip(e, "F2").ok_qty == before             # F2's work is not marked done
+    assert wip(e, "F1").ent_qty >= 4
 
 
 def test_receive_at_fi_while_other_pieces_stay_at_f1(env):

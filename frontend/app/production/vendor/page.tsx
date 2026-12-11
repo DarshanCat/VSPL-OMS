@@ -729,7 +729,7 @@ export default function VendorTrackingPage() {
                   </div>
                   {receiveModalItem.source_state && (
                     <p className="text-[10px] text-zinc-500 mt-1.5">
-                      These pieces left {receiveModalItem.dispatch_stage}. Choose the gate they are received at: {receiveModalItem.dispatch_stage} (default) or a later gate.
+                      These pieces left {receiveModalItem.dispatch_stage}. Choose the gate they are received at: {receiveModalItem.dispatch_stage} (default), a later gate, or an earlier gate to send them back.
                     </p>
                   )}
                 </div>

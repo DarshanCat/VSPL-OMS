@@ -152,8 +152,8 @@ class DcLinkService:
             ret = match_route_stage(target_return_stage, routes)
             if not ret:
                 raise _bad(f"Receive gate '{target_return_stage}' is not part of the route for WO '{wo.wo_number}'.")
-            if ret != matched and (ret.upper() in _NO_RETURN_GATES or routes.index(ret) < routes.index(matched)):
-                raise _bad(f"The pieces cannot be received at '{ret}' from {matched}: choose {matched} or a later gate (not Dispatch).")
+            if ret != matched and ret.upper() in _NO_RETURN_GATES:
+                raise _bad(f"The pieces cannot be received at '{ret}' from {matched}: choose a gate of the route (not Dispatch).")
 
         intent = VendorDispatchIntent(
             id=uuid.uuid4(), work_order_id=wo.id, stage=matched, source_state=source_state, qty=int(qty),
@@ -708,13 +708,12 @@ class DcLinkService:
     @staticmethod
     def _add_extra_pieces(db: Session, i: VendorDispatchIntent, trip: VendorDispatch, extra: int, dc_number: str) -> None:
         """Store counted more than was sent (the vendor made extra pieces). The extra pieces are added to the work order, the
-        same way F1 excess production is: released quantity, the dispatch gate's entered pieces and every route target go up,
+        same way F1 excess production is (any amount: a process may return many more pieces than were sent): released quantity, the dispatch gate's entered pieces and every route target go up,
         and the trip now covers them, so the normal receive counts everything once. Nothing is committed here: the return that
         follows commits it, or refuses and keeps nothing. The order/PO quantity is not changed."""
         sent = int(trip.dispatched_qty or 0)
-        if extra > sent:
-            raise _bad(f"Store counted {extra} pieces more than the {sent} sent for DC #{dc_number}; that looks like a typing error. "
-                       f"Check the count, or raise the work order quantity in Planning.", status.HTTP_409_CONFLICT)
+        # No cap: some processes return far MORE (smaller) pieces than the big parts sent (e.g. 4 sent, 50 back). The extra is
+        # recorded in the audit log below; the order/PO quantity is not changed.
         wo = db.query(WorkOrder).filter(WorkOrder.id == i.work_order_id).with_for_update().first()
         wip = db.query(StageWIP).filter(StageWIP.work_order_id == i.work_order_id, StageWIP.stage == trip.dispatch_stage).with_for_update().first()
         if wo is None or wip is None:

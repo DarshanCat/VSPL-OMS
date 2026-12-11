@@ -227,8 +227,6 @@ def test_send_refusals_keep_nothing(link):
         plan(e, stage="XX")
     with refused(400, "not part of the route"):
         plan(e, ret="XX")
-    with refused(400, "later gate"):
-        DcLinkService.plan(e.db, WO_NO, "F2", 1, "F1", source_state="UNPROCESSED", user=e.scm)
     with refused(400, "not Dispatch"):
         plan(e, ret="DISPATCH")
     with refused(400, "Cannot send"):
@@ -419,7 +417,7 @@ def test_extra_pieces_counted_are_added_to_the_work_order_and_received_once(link
     counted_once(e, QTY + 2)
 
 
-def test_extra_finished_pieces_come_back_as_stock_and_a_typo_sized_extra_is_refused(link):
+def test_extra_finished_pieces_come_back_as_stock_and_any_size_of_extra_is_accepted(link):
     e = link
     entry(e, "F1", QTY)
     approve(e, "F1")
@@ -427,16 +425,11 @@ def test_extra_finished_pieces_come_back_as_stock_and_a_typo_sized_extra_is_refu
     fulfilled(e, i)
     dispatched(e, i, qty=QTY)
     sec_in(e, i)
-    with refused(409, "typing error"):
-        counted(e, i, good=QTY * 3)
-    assert trip(e, "DC-77").status == "AT_VENDOR"            # nothing was kept
+    counted(e, i, good=QTY * 5)                              # 4x more pieces than were sent: accepted
+    assert trip(e, "DC-77").received_qty == QTY * 5
     e.db.expire_all()
-    assert e.wo.physical_wo_qty == QTY
-    counted(e, i, good=QTY + 3)
-    assert trip(e, "DC-77").received_qty == QTY + 3
-    e.db.expire_all()
-    assert e.wo.physical_wo_qty == QTY + 3
-    counted_once(e, QTY + 3)
+    assert e.wo.physical_wo_qty == QTY * 5
+    counted_once(e, QTY * 5)
 
 
 # ------------------------------------------------------------------------------------------- safety
@@ -787,3 +780,9 @@ def test_trip_list_flags_trips_that_belong_to_a_live_dc_dispatch(link):
     DcLinkService.cancel_with_dc(e.db, str(i.id), "gone", user=e.admin)
     rows = VendorService.list_dispatches(e.db, status_filter="ALL", search=None, limit=50, offset=0)
     assert [r["dc_linked"] for r in rows] == [False]
+
+
+def test_receive_gate_may_be_an_earlier_gate(link):
+    # the receive-gate check passes (no pieces at F2 in this fixture, so the send itself is refused for quantity, not for the gate)
+    with refused(400, "Cannot send"):
+        DcLinkService.plan(link.db, WO_NO, "F2", 1, "F1", source_state="UNPROCESSED", user=link.scm)

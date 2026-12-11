@@ -504,8 +504,6 @@ def _sync_closed_trip_quantity(db: Session, wo: WorkOrder, before: Dict[str, Any
     i = intents[0]
     tr = db.query(VendorDispatch).filter(VendorDispatch.id == i.trip_id).first()
     sent = (tr.dispatched_qty if tr is not None else i.qty) or 0
-    if diff > sent:
-        raise _bad(f"{diff} extra pieces is more than the {sent} sent on DC {i.dc_number}; extra pieces are accepted only up to the quantity sent.", 409)
     counted = int((tr.received_qty if tr is not None else i.received_qty) or 0) + int((tr.scrap_qty if tr is not None else 0) or 0) + diff
     DcLinkService.queue_editor_receipt(db, i, counted, actor, reason, "DATA_EDITOR_QUANTITY", wo.wo_number)
     queued.append(i.id)
