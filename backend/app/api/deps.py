@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -8,7 +8,23 @@ from app.models.user import User, UserRole
 bearer_scheme = HTTPBearer()
 
 
+# A DATA_ANALYST account is read-only everywhere: it may call GET / HEAD / OPTIONS, and only these two
+# POSTs (change own password, ask the AI assistant a question). Every other write is refused here, so a new
+# endpoint that forgets a role list is still safe for this account.
+READ_ONLY_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+READ_ONLY_ALLOWED_WRITES = {("POST", "/api/v1/auth/change-password"), ("POST", "/api/v1/ai/query")}
+
+
+def is_read_only_account(user: User) -> bool:
+    """Data analyst with no other role: view everything, change nothing."""
+    primary = getattr(user.role, "value", user.role)
+    secondary = getattr(user, "secondary_role", None)
+    secondary = getattr(secondary, "value", secondary)
+    return str(primary).lower() == "data_analyst" and (not secondary or str(secondary).lower() == "data_analyst")
+
+
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
@@ -19,6 +35,10 @@ def get_current_user(
     user = db.query(User).filter(User.email == payload.get("sub")).first()
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+    if (request.method.upper() not in READ_ONLY_SAFE_METHODS and is_read_only_account(user)
+            and (request.method.upper(), request.url.path.rstrip("/")) not in READ_ONLY_ALLOWED_WRITES):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="This is a view-only (Data Analyst) account: it can look at every module but cannot create, change or move anything.")
     return user
 
 

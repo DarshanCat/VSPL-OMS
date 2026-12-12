@@ -273,7 +273,7 @@ def test_roles_outside_the_tuple_get_403_and_roles_inside_get_through(api, metho
         if role in allowed:
             assert resp.status_code not in (401, 403), (role, resp.status_code, resp.text)      # reached the adapter
         else:
-            assert resp.status_code == 403 and resp.json()["detail"] == "Insufficient permissions", role
+            assert resp.status_code == 403 and (resp.json()["detail"] == "Insufficient permissions" or (role == "data_analyst" and "view-only" in resp.json()["detail"])), role
             assert api.last_commits == 0
     assert state(api.db) == before                                 # nothing written by any of those calls
 

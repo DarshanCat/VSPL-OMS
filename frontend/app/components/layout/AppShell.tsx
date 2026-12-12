@@ -69,22 +69,10 @@ const STORE_ALLOWED_HREFS = new Set([
   "/training/work-instructions",
 ]);
 
-// DATA_ANALYST is a dedicated view-only / analytics role: "he can view but cant move and create anything".
-// They have visibility into dashboards, live WIP matrix, tracking timelines, stock inventory, and reports,
-// while all operational creation, material movement, machining entry, and master data editing actions are hidden.
+// DATA_ANALYST is a dedicated view-only role: he sees every module (menu and pages) but can only read.
+// The server refuses every write from this role (see get_current_user in backend/app/api/deps.py), so the
+// buttons that save something simply report that the account is read-only. User management stays hidden.
 const DATA_ANALYST_DISALLOWED_HREFS = new Set([
-  "/production/entry",             // Cannot enter production
-  "/production/move",              // Cannot move material
-  "/orders/intake",                // Cannot create OAR orders
-  "/planning/wo-generation",       // Cannot generate WOs
-  "/orders/po-matching",           // Cannot edit PO matches
-  "/planning/wo-release",          // Cannot release WOs
-  "/planning/conversion",          // Cannot execute conversions
-  "/continuous-casting/inward",    // Cannot inward raw bars
-  "/continuous-casting/stores",    // Cannot execute stores transactions
-  "/continuous-casting/cutting",   // Cannot execute saw cutting
-  "/packing",                      // Cannot edit packing queue
-  "/dispatch",                     // Cannot execute dispatch
   "/admin/users",                  // Cannot manage users
 ]);
 
@@ -563,7 +551,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (userRole === "data_analyst" && DATA_ANALYST_DISALLOWED_HREFS.has(item.href)) return false;
         // CEO has full Admin access, so any Admin item is a CEO item too.
         if (item.superAdminOnly && !isSuperAdmin) return false;
-        if (item.roles && !item.roles.some((r) => userRoles.includes(r) || (!item.exactRoles && r === "admin" && userRoles.includes("ceo")))) return false;
+        if (userRole !== "data_analyst" && item.roles && !item.roles.some((r) => userRoles.includes(r) || (!item.exactRoles && r === "admin" && userRoles.includes("ceo")))) return false;
         // New stage roles / Accounts get a focused menu; existing roles are unchanged.
         if (workspace && !workspace.hrefs.includes(item.href) && !(workspace.groups || []).includes(grp.group)) return false;
         return true;
