@@ -8,6 +8,7 @@ import {
 import { AppShell } from "@/app/components/layout/AppShell";
 import { Modal } from "@/app/components/ui/Modal";
 import { ImportReview } from "@/app/components/planning/ImportReview";
+import { F1OutcomePanel } from "@/app/components/planning/F1OutcomePanel";
 import {
   downloadSetupExcel, getSetupDetail, getUnassignedWorkOrders, listSetups,
   getWoSplits, mapWorkOrdersToSetup, moveWorkOrderToSetup, saveWoSplits, planningErrorText, PlanGate, PlanImportOut, PlanWorkOrder, SetupDetail,
@@ -193,6 +194,8 @@ export default function SetupDetailPage() {
                 {notice.warnings.map((w, i) => <div key={i} className="text-amber-800 dark:text-amber-300">Warning: {w}</div>)}
               </div>
             )}
+
+            <F1OutcomePanel setupNumber={data.setup.setup_number} />
 
             {/* table */}
             {data.work_orders.length === 0 ? (

@@ -150,3 +150,21 @@ def send_plan_delay_digest(digest: dict, recipients: list) -> dict:
 
 
 NotificationService.send_plan_delay_digest = staticmethod(send_plan_delay_digest)
+
+
+def send_notice_email(subject: str, body: str, recipients: list) -> bool:
+    """Plain email through the same SMTP account as the other alerts. Nothing is sent without SMTP_PASSWORD."""
+    smtp_user = os.environ.get("SMTP_USER", "data.analyst@vijayspheroidals.in")
+    smtp_pass = os.environ.get("SMTP_PASSWORD", os.environ.get("GMAIL_APP_PASSWORD", ""))
+    to = list(dict.fromkeys([r for r in recipients if r]))
+    if not smtp_pass or not to:
+        logger.info(f"NOTICE (not emailed): {subject}; recipients: {to}")
+        return False
+    msg = MIMEMultipart()
+    msg["From"], msg["To"], msg["Subject"] = smtp_user, ", ".join(to), f"[VSPL SMES] {subject}"
+    msg.attach(MIMEText(body + "\n\nAutomated message from VSPL SMES (https://oms.vijayspheroidals.in)", "plain"))
+    with smtplib.SMTP(os.environ.get("SMTP_HOST", "smtp.gmail.com"), int(os.environ.get("SMTP_PORT", "587")), timeout=10) as server:
+        server.starttls()
+        server.login(smtp_user, smtp_pass)
+        server.send_message(msg)
+    return True

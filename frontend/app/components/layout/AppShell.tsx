@@ -23,7 +23,6 @@ import {
   Menu,
   X,
   LogOut,
-  Bell,
   Search,
   ChevronRight,
   Factory,
@@ -52,6 +51,7 @@ import {
   BarChart3,
   Wallet,
 } from "lucide-react";
+import { NotificationBell } from "./NotificationBell";
 import { logout, getCurrentUserRole, getCurrentUserRoles, getCurrentUser, getPlanningConfig } from "@/lib/api";
 import { resolveWorkspace } from "@/lib/workspaces";
 
@@ -468,8 +468,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [planningEnabled, setPlanningEnabled] = useState(false);
   const [currentUser, setCurrentUser] = useState<{ full_name: string; email: string } | null>(null);
-  const [notificationCount, setNotificationCount] = useState(3);
-  const [showNotifications, setShowNotifications] = useState(false);
   const navScrollRef = useRef<HTMLDivElement>(null);
 
   // Track user scroll position in sidebar in real time
@@ -790,42 +788,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
-            {/* Notification Badge */}
-            <div className="relative">
-              <button
-                onClick={() => setShowNotifications(!showNotifications)}
-                className="relative rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 transition-colors"
-              >
-                <Bell className="h-4 w-4" />
-                {notificationCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 flex h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-zinc-900" />
-                )}
-              </button>
-
-              {/* Proactive Notification Dropdown */}
-              {showNotifications && (
-                <div className="absolute right-0 mt-2 w-80 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 shadow-xl z-50">
-                  <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 pb-2">
-                    <h5 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">Live AI Insights</h5>
-                    <span className="text-[10px] text-zinc-400">3 Alerts</span>
-                  </div>
-                  <div className="mt-3 space-y-2.5">
-                    <div className="rounded-lg bg-rose-50 dark:bg-rose-950/40 p-2.5 border border-rose-200 dark:border-rose-900/50">
-                      <p className="text-xs font-bold text-rose-700 dark:text-rose-400">WO-1005 Overdue</p>
-                      <p className="text-[11px] text-rose-600 dark:text-rose-300">2 days overdue at FI stage for HAL Aerospace.</p>
-                    </div>
-                    <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 p-2.5 border border-amber-200 dark:border-amber-900/50">
-                      <p className="text-xs font-bold text-amber-700 dark:text-amber-400">F2 Machining Buffer High</p>
-                      <p className="text-[11px] text-amber-600 dark:text-amber-300">480 pieces waiting at CNC Lathe 01.</p>
-                    </div>
-                    <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 p-2.5 border border-blue-200 dark:border-blue-900/50">
-                      <p className="text-xs font-bold text-blue-700 dark:text-blue-400">Packing Queue Update</p>
-                      <p className="text-[11px] text-blue-600 dark:text-blue-300">200 pieces ready for dispatch in bay.</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* Notifications (real: the user's own bell) */}
+            <NotificationBell />
           </div>
         </header>
 

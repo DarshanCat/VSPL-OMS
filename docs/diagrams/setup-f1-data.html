@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Data model: three new tables, two existing</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:#f5f5f5; --color-ink:#2d3142; --color-muted:#4f5d75; --color-accent:#bf4520;
+      --font-sans:'Geist', system-ui, sans-serif;
+      --font-serif:'Instrument Serif','Noto Serif',serif;
+      --font-mono:'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:3rem 2rem; }
+    .frame { max-width: 1240px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size:0.66rem; font-weight:500; letter-spacing:0.18em; text-transform:uppercase; color: var(--color-muted); margin-bottom:0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight:400; letter-spacing:-0.02em; line-height:1.15; margin-bottom:1.5rem; }
+    svg { width:100%; min-width:1160px; display:block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">ER / data model · Diagram Design</p>
+    <h1>Data model: three new tables, two existing</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="setup-f1-data-title setup-f1-data-desc">
+        <title id="setup-f1-data-title">Data model: three new tables, two existing</title>
+        <desc id="setup-f1-data-desc">ER diagram of the new setup_f1_outcomes, notifications and notification_recipients tables and how they link to planning_setups and wo_heats.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+<path d="M300,156 H328 Q336,156 336,164 V182 Q336,190 344,190 H420" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M300,396 H328 Q336,396 336,388 V298 Q336,290 344,290 H420" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+<path d="M720,190 H752 Q760,190 760,182 V178 Q760,170 768,170 H840" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M970,257 V330" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<text x="306" y="146" fill="#5a6580" font-size="8" font-family="var(--font-mono)">1</text>
+<text x="396" y="182" fill="#5a6580" font-size="8" font-family="var(--font-mono)">N</text>
+<text x="306" y="386" fill="#5a6580" font-size="8" font-family="var(--font-mono)">1</text>
+<text x="396" y="282" fill="#5a6580" font-size="8" font-family="var(--font-mono)">N</text>
+<text x="726" y="180" fill="#5a6580" font-size="8" font-family="var(--font-mono)">1</text>
+<text x="812" y="162" fill="#5a6580" font-size="8" font-family="var(--font-mono)">N</text>
+<text x="978" y="268" fill="#5a6580" font-size="8" font-family="var(--font-mono)">1</text>
+<text x="978" y="320" fill="#5a6580" font-size="8" font-family="var(--font-mono)">N</text>
+<rect x="352" y="206" width="56" height="12" rx="2" fill="#f5f5f5"/>
+<text x="380.0" y="215" fill="#5a6580" font-size="8" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.06em">PLANS</text>
+<rect x="352" y="366" width="64" height="12" rx="2" fill="#f5f5f5"/>
+<text x="384.0" y="375" fill="#5a6580" font-size="8" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.06em">SAME KEY</text>
+<rect x="734" y="196" width="56" height="12" rx="2" fill="#f5f5f5"/>
+<text x="762.0" y="205" fill="#5a6580" font-size="8" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.06em">RAISES</text>
+<rect x="980" y="288" width="56" height="12" rx="2" fill="#f5f5f5"/>
+<text x="1008.0" y="297" fill="#5a6580" font-size="8" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.06em">SENT TO</text>
+<rect x="40" y="100" width="260" height="112" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="100" width="260" height="112" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<rect x="48" y="106" width="58" height="12" rx="2" fill="transparent" stroke="#5a6580" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="77.0" y="115" fill="#5a6580" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">EXISTING</text>
+<text x="50" y="136" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)">planning_setups</text>
+<line x1="40" y1="144" x2="300" y2="144" stroke="#5a6580" stroke-opacity="0.35" stroke-width="0.8"/>
+<text x="50" y="160" fill="#4f5d75" font-size="9" font-family="var(--font-mono)"># id</text>
+<text x="50" y="175" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">setup_number   unique</text>
+<text x="50" y="190" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">setup_date</text>
+<text x="50" y="205" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">status   OPEN | CLOSED</text>
+<rect x="40" y="320" width="260" height="112" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="320" width="260" height="112" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<rect x="48" y="326" width="58" height="12" rx="2" fill="transparent" stroke="#5a6580" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="77.0" y="335" fill="#5a6580" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">EXISTING</text>
+<text x="50" y="356" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)">wo_heats</text>
+<line x1="40" y1="364" x2="300" y2="364" stroke="#5a6580" stroke-opacity="0.35" stroke-width="0.8"/>
+<text x="50" y="380" fill="#4f5d75" font-size="9" font-family="var(--font-mono)"># id</text>
+<text x="50" y="395" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">→ work_order_id</text>
+<text x="50" y="410" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">→ setup_id</text>
+<text x="50" y="425" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">heat_number   the key</text>
+<rect x="420" y="120" width="300" height="202" rx="6" fill="#f5f5f5"/>
+<rect x="420" y="120" width="300" height="202" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<rect x="428" y="126" width="28" height="12" rx="2" fill="transparent" stroke="#bf4520" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="442.0" y="135" fill="#bf4520" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">NEW</text>
+<text x="430" y="156" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)">setup_f1_outcomes</text>
+<line x1="420" y1="164" x2="720" y2="164" stroke="#bf4520" stroke-opacity="0.35" stroke-width="0.8"/>
+<text x="430" y="180" fill="#4f5d75" font-size="9" font-family="var(--font-mono)"># id</text>
+<text x="430" y="195" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">→ setup_id</text>
+<text x="430" y="210" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">→ work_order_id</text>
+<text x="430" y="225" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">heat_number   the key</text>
+<text x="430" y="240" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">status   DONE | NOT_DONE | PENDING</text>
+<text x="430" y="255" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">f1_qty   pieces from F1 entries</text>
+<text x="430" y="270" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">remarks   free text, written by PPC</text>
+<text x="430" y="285" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">remarks_by, remarks_at</text>
+<text x="430" y="300" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">evaluated_at</text>
+<text x="430" y="315" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">unique (setup, work order, heat)</text>
+<rect x="840" y="100" width="260" height="157" rx="6" fill="#f5f5f5"/>
+<rect x="840" y="100" width="260" height="157" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<rect x="848" y="106" width="28" height="12" rx="2" fill="transparent" stroke="#bf4520" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="862.0" y="115" fill="#bf4520" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">NEW</text>
+<text x="850" y="136" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)">notifications</text>
+<line x1="840" y1="144" x2="1100" y2="144" stroke="#bf4520" stroke-opacity="0.35" stroke-width="0.8"/>
+<text x="850" y="160" fill="#4f5d75" font-size="9" font-family="var(--font-mono)"># id</text>
+<text x="850" y="175" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">kind   F1_NOT_DONE | REMARK_MISSING</text>
+<text x="850" y="190" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">title, body</text>
+<text x="850" y="205" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">→ outcome_id</text>
+<text x="850" y="220" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">→ work_order_id</text>
+<text x="850" y="235" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">severity   info | warning</text>
+<text x="850" y="250" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">created_at</text>
+<rect x="840" y="330" width="260" height="112" rx="6" fill="#f5f5f5"/>
+<rect x="840" y="330" width="260" height="112" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="848" y="336" width="28" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="862.0" y="345" fill="#2d3142" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">NEW</text>
+<text x="850" y="366" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)">notification_recipients</text>
+<line x1="840" y1="374" x2="1100" y2="374" stroke="#2d3142" stroke-opacity="0.35" stroke-width="0.8"/>
+<text x="850" y="390" fill="#4f5d75" font-size="9" font-family="var(--font-mono)"># id</text>
+<text x="850" y="405" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">→ notification_id</text>
+<text x="850" y="420" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">→ user_id   a PPC or Sales user</text>
+<text x="850" y="435" fill="#4f5d75" font-size="9" font-family="var(--font-mono)">read_at   empty = unread</text>
+<line x1="30" y1="544" x2="1130" y2="544" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="30" y="560" fill="#4f5d75" font-size="8" font-family="var(--font-mono)" letter-spacing="0.14em">LEGEND</text>
+<rect x="110" y="552" width="20" height="12" rx="3" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<text x="138" y="561" fill="#4f5d75" font-size="8" font-family="var(--font-mono)" letter-spacing="0.06em">EXISTING TABLE</text>
+<rect x="254" y="552" width="20" height="12" rx="3" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<text x="282" y="561" fill="#4f5d75" font-size="8" font-family="var(--font-mono)" letter-spacing="0.06em">NEW · FOCAL</text>
+<rect x="380" y="552" width="20" height="12" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="408" y="561" fill="#4f5d75" font-size="8" font-family="var(--font-mono)" letter-spacing="0.06em">NEW TABLE</text>
+
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

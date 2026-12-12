@@ -121,3 +121,23 @@ class PlanningCapacity(Base):
     note = Column(String, nullable=True)
     updated_by = Column(String, nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class SetupF1Outcome(Base):
+    """Did a heat of a work order get done at F1 in its setup? One row per (setup, work order, heat).
+    The status follows the F1 production entries; the remarks are written by PPC when it was not done.
+    Information only: nothing on the shop floor reads this."""
+    __tablename__ = "setup_f1_outcomes"
+    __table_args__ = (UniqueConstraint("setup_id", "work_order_id", "heat_number", name="uq_setup_f1_outcome"),)
+
+    id = Column(GUID, primary_key=True, default=uuid.uuid4)
+    setup_id = Column(GUID, ForeignKey("planning_setups.id"), nullable=False, index=True)
+    work_order_id = Column(GUID, ForeignKey("work_orders.id"), nullable=False, index=True)
+    heat_number = Column(String(100), nullable=False, index=True)
+    status = Column(String(12), nullable=False, default="PENDING")     # PENDING / DONE / NOT_DONE
+    f1_qty = Column(Integer, nullable=False, default=0)
+    remarks = Column(Text, nullable=True)
+    remarks_by = Column(String, nullable=True)
+    remarks_at = Column(DateTime(timezone=True), nullable=True)
+    evaluated_at = Column(DateTime(timezone=True), nullable=True)
+    missing_notified_at = Column(DateTime(timezone=True), nullable=True)   # PPC was reminded that no remark exists

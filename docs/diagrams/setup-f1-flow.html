@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>What happens when a heat is not done at F1</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:#f5f5f5; --color-ink:#2d3142; --color-muted:#4f5d75; --color-accent:#bf4520;
+      --font-sans:'Geist', system-ui, sans-serif;
+      --font-serif:'Instrument Serif','Noto Serif',serif;
+      --font-mono:'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:3rem 2rem; }
+    .frame { max-width: 1240px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size:0.66rem; font-weight:500; letter-spacing:0.18em; text-transform:uppercase; color: var(--color-muted); margin-bottom:0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight:400; letter-spacing:-0.02em; line-height:1.15; margin-bottom:1.5rem; }
+    svg { width:100%; min-width:1160px; display:block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Swimlane · Diagram Design</p>
+    <h1>What happens when a heat is not done at F1</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 660" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="setup-f1-flow-title setup-f1-flow-desc">
+        <title id="setup-f1-flow-title">What happens when a heat is not done at F1</title>
+        <desc id="setup-f1-flow-desc">Swimlane showing the OMS checking F1 for each heat, PPC writing a reason for heats not done, and PPC and Sales receiving a notification.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="40" y1="70" x2="1130" y2="70" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<text x="52" y="90" fill="#5a6580" font-size="8" font-family="var(--font-mono)" letter-spacing="0.14em">OMS SYSTEM</text>
+<line x1="40" y1="270" x2="1130" y2="270" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<text x="52" y="290" fill="#5a6580" font-size="8" font-family="var(--font-mono)" letter-spacing="0.14em">PPC</text>
+<line x1="40" y1="430" x2="1130" y2="430" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<line x1="40" y1="590" x2="1130" y2="590" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<text x="52" y="450" fill="#5a6580" font-size="8" font-family="var(--font-mono)" letter-spacing="0.14em">SALES</text>
+<path d="M350,158 H374 Q382,158 382,150 V130 Q382,122 390,122 H420" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M350,182 H382 Q390,182 390,190 V210 Q390,218 398,218 H420" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M515,248 V316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M610,346 H654 Q662,346 662,338 V226 Q662,218 670,218 H700" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+<path d="M795,248 V470" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M890,218 H1017 Q1025,218 1025,226 V316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="525" y="274" width="84" height="12" rx="2" fill="#f5f5f5"/>
+<text x="567.0" y="283" fill="#5a6580" font-size="8" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.06em">REMARK NEEDED</text>
+<rect x="672" y="284" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="712.0" y="293" fill="#bf4520" font-size="8" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.06em">SAVE REMARK</text>
+<rect x="805" y="380" width="76" height="12" rx="2" fill="#f5f5f5"/>
+<text x="843.0" y="389" fill="#5a6580" font-size="8" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.06em">NOTIFY SALES</text>
+<rect x="930" y="198" width="68" height="12" rx="2" fill="#f5f5f5"/>
+<text x="964.0" y="207" fill="#5a6580" font-size="8" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.06em">NOTIFY PPC</text>
+<rect x="180" y="140" width="170" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="180" y="140" width="170" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="188" y="146" width="46" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="211.0" y="155" fill="#2d3142" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">SYSTEM</text>
+<text x="265.0" y="178" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)" text-anchor="middle">Check F1, heat by heat</text>
+<text x="265.0" y="194" fill="#4f5d75" font-size="9" font-family="var(--font-mono)" text-anchor="middle">after the setup day ends</text>
+<rect x="420" y="92" width="190" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="420" y="92" width="190" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="428" y="98" width="34" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="445.0" y="107" fill="#2d3142" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">DONE</text>
+<text x="515.0" y="130" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)" text-anchor="middle">Shown on the board</text>
+<text x="515.0" y="146" fill="#4f5d75" font-size="9" font-family="var(--font-mono)" text-anchor="middle">no action needed</text>
+<rect x="420" y="188" width="190" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="420" y="188" width="190" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="428" y="194" width="58" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="457.0" y="203" fill="#2d3142" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">NOT DONE</text>
+<text x="515.0" y="226" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)" text-anchor="middle">Remark needed</text>
+<text x="515.0" y="242" fill="#4f5d75" font-size="9" font-family="var(--font-mono)" text-anchor="middle">row turns red on the board</text>
+<rect x="420" y="316" width="190" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="420" y="316" width="190" height="60" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<rect x="428" y="322" width="28" height="12" rx="2" fill="transparent" stroke="#bf4520" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="442.0" y="331" fill="#bf4520" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">PPC</text>
+<text x="515.0" y="354" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)" text-anchor="middle">Write the reason</text>
+<text x="515.0" y="370" fill="#4f5d75" font-size="9" font-family="var(--font-mono)" text-anchor="middle">remarks box, one per heat</text>
+<rect x="700" y="188" width="190" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="700" y="188" width="190" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="708" y="194" width="46" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="731.0" y="203" fill="#2d3142" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">SYSTEM</text>
+<text x="795.0" y="226" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)" text-anchor="middle">Save + create notices</text>
+<text x="795.0" y="242" fill="#4f5d75" font-size="9" font-family="var(--font-mono)" text-anchor="middle">PPC and Sales users</text>
+<rect x="940" y="316" width="170" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="940" y="316" width="170" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="948" y="322" width="28" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="962.0" y="331" fill="#2d3142" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">PPC</text>
+<text x="1025.0" y="354" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)" text-anchor="middle">Bell · delay logged</text>
+<text x="1025.0" y="370" fill="#4f5d75" font-size="9" font-family="var(--font-mono)" text-anchor="middle">same text, PPC copy</text>
+<rect x="700" y="470" width="190" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="700" y="470" width="190" height="64" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<rect x="708" y="476" width="40" height="12" rx="2" fill="transparent" stroke="#bf4520" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="728.0" y="485" fill="#bf4520" font-size="7" font-family="var(--font-mono)" text-anchor="middle" letter-spacing="0.08em">SALES</text>
+<text x="795.0" y="508" fill="#2d3142" font-size="12" font-weight="600" font-family="var(--font-sans)" text-anchor="middle">Bell · WO delayed + reason</text>
+<text x="795.0" y="524" fill="#4f5d75" font-size="9" font-family="var(--font-mono)" text-anchor="middle">WO, heat, customer, due date</text>
+<line x1="30" y1="610" x2="1130" y2="610" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="30" y="626" fill="#4f5d75" font-size="8" font-family="var(--font-mono)" letter-spacing="0.14em">LEGEND</text>
+<rect x="110" y="618" width="20" height="12" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="138" y="627" fill="#4f5d75" font-size="8" font-family="var(--font-mono)" letter-spacing="0.06em">STEP</text>
+<rect x="194" y="618" width="20" height="12" rx="3" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<text x="222" y="627" fill="#4f5d75" font-size="8" font-family="var(--font-mono)" letter-spacing="0.06em">FOCAL STEP</text>
+
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

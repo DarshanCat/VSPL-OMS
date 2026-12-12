@@ -3477,3 +3477,52 @@ export async function getPlantHeadDashboard(params: { setup?: string; customer?:
   const { data } = await api.get("/api/v1/planning/plant-head", { params: { setup: params.setup || undefined, customer: params.customer || undefined, q: params.q || undefined, date_from: params.date_from || undefined, date_to: params.date_to || undefined } });
   return data;
 }
+
+
+// ---------------------------------------------------------------- setup F1 outcome + bell
+export interface F1OutcomeHeat { heat_number: string; status: "DONE" | "NOT_DONE" | "PENDING"; f1_qty: number; remarks: string | null; remarks_by: string | null; remarks_at: string | null }
+export interface F1OutcomeWO { wo_number: string; customer: string | null; part: string | null; oar: string | null; qty: number | null; due: string | null; heats: F1OutcomeHeat[] }
+export interface F1OutcomeBoard {
+  setup: { setup_number: string; setup_date: string | null; status: string; day_over: boolean };
+  counts: { done: number; not_done: number; pending: number; remark_missing: number };
+  work_orders: F1OutcomeWO[];
+}
+
+export async function getF1Outcomes(setupNumber: string): Promise<F1OutcomeBoard> {
+  const { data } = await api.get(`/api/v1/planning/setups/${encodeURIComponent(setupNumber)}/f1-outcomes`);
+  return data;
+}
+
+export async function saveF1Remark(setupNumber: string, woNumber: string, heat: string, remarks: string): Promise<{ ok: boolean; status: string; notified: boolean }> {
+  const { data } = await api.put(
+    `/api/v1/planning/setups/${encodeURIComponent(setupNumber)}/f1-outcomes/${encodeURIComponent(woNumber)}/heats/${encodeURIComponent(heat)}/remark`,
+    { remarks }
+  );
+  return data;
+}
+
+export interface AppNotification {
+  id: string; kind: string; severity: string; title: string; body: string | null;
+  setup_number: string | null; wo_number: string | null; heat_number: string | null;
+  link: string | null; created_at: string | null; read: boolean;
+}
+
+export async function getNotifications(limit = 30): Promise<{ unread: number; items: AppNotification[] }> {
+  const { data } = await api.get("/api/v1/notifications", { params: { limit } });
+  return data;
+}
+
+export async function getUnreadNotificationCount(): Promise<number> {
+  const { data } = await api.get("/api/v1/notifications/unread-count");
+  return data.unread as number;
+}
+
+export async function markNotificationRead(id: string): Promise<number> {
+  const { data } = await api.post(`/api/v1/notifications/${encodeURIComponent(id)}/read`);
+  return data.unread as number;
+}
+
+export async function markAllNotificationsRead(): Promise<number> {
+  const { data } = await api.post("/api/v1/notifications/read-all");
+  return data.unread as number;
+}

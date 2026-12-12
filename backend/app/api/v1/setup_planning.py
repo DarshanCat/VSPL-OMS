@@ -8,6 +8,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status as http_status
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
@@ -18,6 +19,7 @@ from app.models.user import User
 from app.schemas.setup_planning import (
     HeatsUpdate, ImportApply, PlanUpdate, SetupCreate, SetupMapRequest, SetupMoveRequest, SetupUpdate,
 )
+from app.services import f1_outcome_service as f1out
 from app.services import plan_excel_service as excel
 from app.services.setup_planning_service import SetupPlanningService, find_wo, require_enabled
 
@@ -257,3 +259,33 @@ def splits_set(wo_number: str, body: SplitUpdate, db: Session = Depends(get_db),
     out = extras.set_splits(db, wo_number, [p.model_dump() for p in body.parts], body.reason, user)
     db.commit()
     return out
+
+
+# ------------------------------------------------------------------- F1 outcome per heat (docs/setup-f1-outcome.md)
+class F1RemarkBody(BaseModel):
+    remarks: str
+
+
+@router.get("/setups/{setup_number}/f1-outcomes")
+def f1_outcomes(setup_number: str, db: Session = Depends(get_db), user: User = Depends(_ppc_enabled)):
+    """Every heat of every work order of the setup: done at F1 or not, with PPC's remarks for the ones not done."""
+    return f1out.board(db, setup_number)
+
+
+@router.put("/setups/{setup_number}/f1-outcomes/{wo_number}/heats/{heat_number}/remark")
+def f1_outcome_remark(setup_number: str, wo_number: str, heat_number: str, payload: F1RemarkBody,
+                      db: Session = Depends(get_db), user: User = Depends(_ppc_enabled)):
+    """Why a heat was not done at F1. Saving it tells PPC and Sales (bell) once the setup day is over."""
+    return f1out.save_remark(db, setup_number, wo_number, heat_number, payload.remarks, user)
+
+
+@router.post("/f1-outcomes/run")
+def f1_outcomes_run(x_planning_digest_token: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    """For a scheduler: checks every open setup whose day has passed (same token as the digest)."""
+    import hmac
+
+    require_enabled()
+    token = settings.PLANNING_DIGEST_TOKEN
+    if not token or not x_planning_digest_token or not hmac.compare_digest(token, x_planning_digest_token):
+        raise HTTPException(status_code=http_status.HTTP_401_UNAUTHORIZED, detail="Not authorised.")
+    return f1out.run_all(db)

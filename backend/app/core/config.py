@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     # Lets a scheduler (for example Cloud Scheduler) call POST /api/v1/planning/digest/run with the header
     # X-Planning-Digest-Token. Empty = that trigger is disabled.
     PLANNING_DIGEST_TOKEN: str = ""
+    # Email copy of the F1 outcome notices (PPC + Sales). Off: only the bell. Needs SMTP_PASSWORD on the server.
+    F1_OUTCOME_EMAIL_ENABLED: bool = False
     PLANNING_WEEKLY_OFF: str = "6"          # weekdays the plant is closed (0=Mon .. 6=Sun), comma separated
 
     @property

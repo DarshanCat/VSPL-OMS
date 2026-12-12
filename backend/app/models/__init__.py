@@ -13,7 +13,8 @@ from app.models.audit import AuditLog
 from app.models.routing_master import RoutingGate, RoutingStage, RoutingFamily, RoutingFamilyGate, RoutingFamilyStage, RoutingPartFamily, RoutingException, RoutingImport  # noqa: F401
 from app.models.data_correction import DataCorrection as _DC  # noqa: F401  (registers the table)
 from app.models.planning import StageLeadTime
-from app.models.setup_planning import PlanningSetup, WOHeat, PlanImport, PlanImportRow, WOSetupSplit, PlanningCalendarDay, PlanningCapacity
+from app.models.setup_planning import PlanningSetup, WOHeat, PlanImport, PlanImportRow, WOSetupSplit, PlanningCalendarDay, PlanningCapacity, SetupF1Outcome
+from app.models.notification import Notification, NotificationRecipient
 from app.models.activity import ActivityLog
 from app.models.accounts import CustomerInvoice, InvoicePayment
 from app.models.sales_invoice import CompanyProfile, InvoiceSeries, SalesInvoice, SalesInvoiceLine
