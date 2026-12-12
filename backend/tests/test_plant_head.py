@@ -40,3 +40,14 @@ def test_buckets_by_commitment_and_stage_work_for_each_week(env):
     # filters
     assert [r["wo_number"] for r in ph.build(env.db, today=MON, q="wo-next")["rows"]] == ["WO-NEXT"]
     assert len(ph.build(env.db, today=MON, setup="S-PH")["rows"]) == 5 and ph.build(env.db, today=MON, setup="NOPE")["rows"] == []
+
+
+def test_date_filter_keeps_only_commitment_dates_in_the_range(env):
+    mkwo(env, "WO-A", stages=ROUTE, commitment=MON + timedelta(days=1), planned=plan([MON] * 5))
+    mkwo(env, "WO-B", stages=ROUTE, commitment=MON + timedelta(days=9), planned=plan([MON] * 5))
+    mkwo(env, "WO-C", stages=ROUTE, commitment=None, planned=plan([MON] * 5))
+    names = lambda **k: [r["wo_number"] for r in ph.build(env.db, today=MON, **k)["rows"]]
+    assert names(date_from=MON + timedelta(days=8), date_to=MON + timedelta(days=14)) == ["WO-B"]
+    assert names(date_to=MON + timedelta(days=1)) == ["WO-A"]                      # up to and including that day
+    assert names(date_from=MON + timedelta(days=1)) == ["WO-A", "WO-B"]            # no date -> left out once a date filter is on
+    assert sorted(names()) == ["WO-A", "WO-B", "WO-C"]

@@ -3473,7 +3473,7 @@ export interface PlantHeadDashboard {
   stages_this_week: { stage: string; wos: number; pcs: number }[]; stages_next_week: { stage: string; wos: number; pcs: number }[];
   rows: PlantHeadRow[];
 }
-export async function getPlantHeadDashboard(params: { setup?: string; customer?: string; q?: string }): Promise<PlantHeadDashboard> {
-  const { data } = await api.get("/api/v1/planning/plant-head", { params: { setup: params.setup || undefined, customer: params.customer || undefined, q: params.q || undefined } });
+export async function getPlantHeadDashboard(params: { setup?: string; customer?: string; q?: string; date_from?: string; date_to?: string }): Promise<PlantHeadDashboard> {
+  const { data } = await api.get("/api/v1/planning/plant-head", { params: { setup: params.setup || undefined, customer: params.customer || undefined, q: params.q || undefined, date_from: params.date_from || undefined, date_to: params.date_to || undefined } });
   return data;
 }

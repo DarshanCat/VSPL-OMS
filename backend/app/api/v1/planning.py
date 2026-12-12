@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -75,10 +76,11 @@ def update_lead_times(
 # ------------------------------------------------------------------ customer production schedule
 @router.get("/plant-head")
 def plant_head_dashboard(setup: str = Query(None), customer: str = Query(None), q: str = Query(None),
+                         date_from: date = Query(None), date_to: date = Query(None),
                          db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Plant Head follow-up: work orders by commitment date - what to do and dispatch this week and next week."""
     deny_if_supervisor(user)
-    return plant_head.build(db, setup=setup, customer=customer, q=q)
+    return plant_head.build(db, setup=setup, customer=customer, q=q, date_from=date_from, date_to=date_to)
 
 
 @router.get("/customer-schedule/customers")

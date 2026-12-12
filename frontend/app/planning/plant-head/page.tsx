@@ -18,6 +18,8 @@ export default function PlantHeadPage() {
   const [customer, setCustomer] = useState("");
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [tab, setTab] = useState<Tab>("THIS");
   const [stageF, setStageF] = useState("");
   const [loading, setLoading] = useState(true);
@@ -26,8 +28,8 @@ export default function PlantHeadPage() {
   useEffect(() => { const t = setTimeout(() => setQ(search.trim()), 300); return () => clearTimeout(t); }, [search]);
   useEffect(() => {
     setLoading(true); setError("");
-    getPlantHeadDashboard({ setup, customer, q }).then(setData).catch((e) => setError(errText(e, "Could not load the dashboard."))).finally(() => setLoading(false));
-  }, [setup, customer, q]);
+    getPlantHeadDashboard({ setup, customer, q, date_from: dateFrom, date_to: dateTo }).then(setData).catch((e) => setError(errText(e, "Could not load the dashboard."))).finally(() => setLoading(false));
+  }, [setup, customer, q, dateFrom, dateTo]);
 
   const rows = useMemo(() => {
     const all = data?.rows || [];
@@ -75,7 +77,13 @@ export default function PlantHeadPage() {
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-zinc-400" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Work order, part, customer, PO or OAR…" aria-label="Search" className="w-full rounded-xl border border-zinc-300 bg-transparent py-2 pl-8 pr-2 text-xs dark:border-zinc-700" />
           </div>
-          {(setup || customer || search || stageF) && <button type="button" onClick={() => { setSetup(""); setCustomer(""); setSearch(""); setStageF(""); }} className="text-xs font-bold text-orange-700 hover:underline">Clear filters</button>}
+          <label className="flex items-center gap-1 text-[11px] font-bold text-zinc-500">Commitment from
+            <input type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => setDateFrom(e.target.value)} aria-label="Commitment date from" className="rounded-xl border border-zinc-300 bg-transparent px-2 py-1.5 text-xs font-semibold text-zinc-800 dark:border-zinc-700 dark:text-zinc-100" />
+          </label>
+          <label className="flex items-center gap-1 text-[11px] font-bold text-zinc-500">to
+            <input type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} aria-label="Commitment date to" className="rounded-xl border border-zinc-300 bg-transparent px-2 py-1.5 text-xs font-semibold text-zinc-800 dark:border-zinc-700 dark:text-zinc-100" />
+          </label>
+          {(setup || customer || search || stageF || dateFrom || dateTo) && <button type="button" onClick={() => { setSetup(""); setCustomer(""); setSearch(""); setStageF(""); setDateFrom(""); setDateTo(""); }} className="text-xs font-bold text-orange-700 hover:underline">Clear filters</button>}
           {w && <span className="ml-auto text-[11px] text-zinc-500">This week {dm(w.this_start)} – {dm(w.this_end)} · Next week {dm(w.next_start)} – {dm(w.next_end)} · as of {dmy(data?.as_of)}</span>}
         </div>
 

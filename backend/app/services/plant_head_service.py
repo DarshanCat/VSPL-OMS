@@ -36,7 +36,8 @@ def _in(d: Optional[date], a: date, b: date) -> bool:
 
 
 def build(db: Session, today: Optional[date] = None, setup: Optional[str] = None, customer: Optional[str] = None,
-          q: Optional[str] = None, include_no_setup: bool = True) -> Dict:
+          q: Optional[str] = None, include_no_setup: bool = True,
+          date_from: Optional[date] = None, date_to: Optional[date] = None) -> Dict:
     today = today or date.today()
     w = week_bounds(today)
     wos: List[WorkOrder] = [x for x in db.query(WorkOrder).all() if x.status not in cs.CLOSED_STATUSES]
@@ -59,6 +60,8 @@ def build(db: Session, today: Optional[date] = None, setup: Optional[str] = None
             if not all(t in hay for t in q.lower().split()):
                 continue
         commit = _d(r["commitment_date"])
+        if (date_from or date_to) and (commit is None or (date_from and commit < date_from) or (date_to and commit > date_to)):
+            continue                                       # date filter: commitment date between the two dates (inclusive)
         todo_now = [s for s in r["stages"] if not s["done"] and s["planned_end"]]
         this_wk = [s for s in todo_now if _in(_d(s["planned_end"]), w["this_start"], w["this_end"])]
         next_wk = [s for s in todo_now if _in(_d(s["planned_end"]), w["next_start"], w["next_end"])]
