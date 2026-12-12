@@ -3427,7 +3427,7 @@ export interface CustomerScheduleStage {
   actual_end: string | null; done: boolean; status: string | null; late_days: number | null; plan_source: string | null;
 }
 export interface CustomerScheduleRow {
-  wo_number: string; status: string; current_stage: string | null; qty: number; oar_numbers: string[]; customer_po: string;
+  fifo?: number; wo_number: string; status: string; current_stage: string | null; qty: number; oar_numbers: string[]; customer_po: string;
   part_number: string; description: string; setup_number: string | null; commitment_date: string | null;
   completes_on: string | null; slip_days: number | null; on_time: boolean | null; stages: CustomerScheduleStage[];
 }

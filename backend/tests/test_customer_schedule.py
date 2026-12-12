@@ -60,9 +60,9 @@ def test_excel_has_p_and_a_under_each_stage_and_the_commitment_date(env):
     ws = load_workbook(BytesIO(svc.export(env.db, "Cust"))).active
     heads = [c.value for c in ws[4]]
     assert "Work order" in heads and "Committed delivery date" in heads and "F1" in heads
-    assert [c.value for c in ws[5]][7:9] == ["P", "A"]
+    assert heads[0] == "FIFO #" and [c.value for c in ws[5]][8:10] == ["P", "A"]
     row = [c.value for c in ws[6]]
-    assert row[1] == "WO-X" and row[7] == d(1).strftime("%d-%m")
+    assert row[0] == 1 and row[2] == "WO-X" and row[8] == d(1).strftime("%d-%m")
     assert d(30).strftime("%d-%m-%Y") in row
 
 
@@ -87,3 +87,17 @@ def test_filter_by_part_and_by_free_text(env):
     assert [r["wo_number"] for r in svc.build(env.db, "Cust", q="c37 200230")["rows"]] == ["WO-P2"]      # customer part code
     assert [r["wo_number"] for r in svc.build(env.db, "Cust", q="oar-wo-p1")["rows"]] == ["WO-P1"]
     assert svc.build(env.db, "Cust", part="P-1")["parts"] == ["P-1", "P-2"]                                 # the picker keeps every part
+
+
+def test_fifo_order_earliest_commitment_first_and_no_date_last(env):
+    mkwo(env, "WO-L", planned=_plan(1), commitment=d(60))
+    mkwo(env, "WO-N", planned=_plan(1), commitment=None)
+    mkwo(env, "WO-E", planned=_plan(1), commitment=d(10))
+    mkwo(env, "WO-M", planned=_plan(1), commitment=d(30))
+    rows = svc.build(env.db, "Cust")["rows"]
+    got = [(r["fifo"], r["wo_number"]) for r in rows]
+    assert [w for _, w in got][:3] == ["WO-E", "WO-M", "WO-L"] and got[-1][1] == "WO-N"
+    assert [n for n, _ in got] == [1, 2, 3, 4]
+    # the rank is the same with a filter on
+    only = svc.build(env.db, "Cust", q="wo-l")["rows"]
+    assert [(r["fifo"], r["wo_number"]) for r in only] == [(3, "WO-L")]

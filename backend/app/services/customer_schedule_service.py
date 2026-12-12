@@ -141,9 +141,13 @@ def build(db: Session, customer: str, include_closed: bool = False, today: Optio
             "on_time": None if slip is None else slip <= 0,
             "stages": stages,
         })
+    # FIFO: the order to build in = earliest commitment first, latest last (no date at the very end).
+    # The rank is given over all the customer's work orders, so it stays the same when a filter is on.
+    rows.sort(key=lambda r: (r["commitment_date"] is None, r["commitment_date"] or "", r["wo_number"]))
+    for i, r in enumerate(rows, 1):
+        r["fifo"] = i
     parts = sorted({r["part_number"] for r in rows if r["part_number"]})          # every part of the customer, before filtering
     rows = [r for r in rows if _matches(r, part, q)]
-    rows.sort(key=lambda r: (r["commitment_date"] or "9999", r["wo_number"]))
     return {"customer": customer, "as_of": today.isoformat(), "stage_order": stage_order, "include_closed": include_closed, "parts": parts,
             "count": len(rows), "late_count": sum(1 for r in rows if r["on_time"] is False), "rows": rows}
 
@@ -164,7 +168,7 @@ def export(db: Session, customer: str, include_closed: bool = False, today: Opti
     ws.append([f"{customer} - production schedule", None])
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([f"As of {date.fromisoformat(data['as_of']).strftime('%d %b %Y')}  |  P = planned finish, A = actual finish"])
-    head1 = ["OAR", "Work order", "Customer PO", "Internal part no.", "Customer part / description", "Qty", "Setup"]
+    head1 = ["FIFO #", "OAR", "Work order", "Customer PO", "Internal part no.", "Customer part / description", "Qty", "Setup"]
     head2 = [None] * len(head1)
     for s in stages:
         head1 += [s, None]
@@ -182,12 +186,12 @@ def export(db: Session, customer: str, include_closed: bool = False, today: Opti
             cell.fill = PatternFill("solid", fgColor=navy)
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     for i, _s in enumerate(stages):
-        ws.merge_cells(start_row=hr, start_column=8 + i * 2, end_row=hr, end_column=9 + i * 2)
+        ws.merge_cells(start_row=hr, start_column=9 + i * 2, end_row=hr, end_column=10 + i * 2)
     late_fill = PatternFill("solid", fgColor="F8CBAD")
     ok_fill = PatternFill("solid", fgColor="C6E0B4")
     for r in data["rows"]:
         by = {s["key"]: s for s in r["stages"]}
-        line = [", ".join(r["oar_numbers"]), r["wo_number"], r["customer_po"], r["part_number"], r["description"], r["qty"], r["setup_number"] or ""]
+        line = [r["fifo"], ", ".join(r["oar_numbers"]), r["wo_number"], r["customer_po"], r["part_number"], r["description"], r["qty"], r["setup_number"] or ""]
         for k in stages:
             s = by.get(k)
             line += [_dmy(s["planned_end"]) if s else "", _dmy(s["actual_end"]) if s else ""]
@@ -199,15 +203,15 @@ def export(db: Session, customer: str, include_closed: bool = False, today: Opti
         for i, k in enumerate(stages):
             s = by.get(k)
             if s and s["late_days"]:
-                ws.cell(row=row_no, column=8 + i * 2 + (1 if s["actual_end"] else 0)).fill = late_fill
+                ws.cell(row=row_no, column=9 + i * 2 + (1 if s["actual_end"] else 0)).fill = late_fill
             elif s and s["done"]:
-                ws.cell(row=row_no, column=9 + i * 2).fill = ok_fill
+                ws.cell(row=row_no, column=10 + i * 2).fill = ok_fill
         if r["on_time"] is not None:
             ws.cell(row=row_no, column=len(line)).fill = ok_fill if r["on_time"] else late_fill
-    widths = [16, 12, 18, 18, 28, 7, 14] + [7, 7] * len(stages) + [16, 16, 14]
+    widths = [8, 16, 12, 18, 18, 28, 7, 14] + [7, 7] * len(stages) + [16, 16, 14]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
-    ws.freeze_panes = ws.cell(row=hr + 2, column=8)
+    ws.freeze_panes = ws.cell(row=hr + 2, column=9)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

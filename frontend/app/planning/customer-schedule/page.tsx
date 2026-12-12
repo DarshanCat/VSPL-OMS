@@ -22,6 +22,7 @@ export default function CustomerSchedulePage() {
   const [part, setPart] = useState("");
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
+  const [sortBy, setSortBy] = useState<"fifo" | "latest" | "complete" | "wo">("fifo");
   const [allParts, setAllParts] = useState<string[]>([]);
   const [data, setData] = useState<CustomerSchedule | null>(null);
   const [loading, setLoading] = useState(false);
@@ -40,6 +41,17 @@ export default function CustomerSchedulePage() {
     setLoading(true); setError("");
     getCustomerSchedule(c, includeClosed, part, debounced).then((d) => { setData(d); if (!part && !debounced) setAllParts(d.parts || []); }).catch((e) => setError(errText(e, "Could not load the schedule."))).finally(() => setLoading(false));
   };
+  const sortedRows = React.useMemo(() => {
+    const rows = [...(data?.rows || [])];
+    const byDate = (a: { commitment_date: string | null }, b: { commitment_date: string | null }, dir: 1 | -1) =>
+      a.commitment_date && b.commitment_date ? (a.commitment_date < b.commitment_date ? -dir : a.commitment_date > b.commitment_date ? dir : 0) : a.commitment_date ? -1 : b.commitment_date ? 1 : 0;
+    if (sortBy === "latest") rows.sort((a, b) => byDate(a, b, -1) || (a.fifo || 0) - (b.fifo || 0));
+    else if (sortBy === "complete") rows.sort((a, b) => (a.completes_on || "9999") < (b.completes_on || "9999") ? -1 : (a.completes_on || "9999") > (b.completes_on || "9999") ? 1 : (a.fifo || 0) - (b.fifo || 0));
+    else if (sortBy === "wo") rows.sort((a, b) => a.wo_number.localeCompare(b.wo_number));
+    else rows.sort((a, b) => (a.fifo || 0) - (b.fifo || 0));
+    return rows;
+  }, [data, sortBy]);
+
   useEffect(() => { if (customer) load(customer); /* eslint-disable-next-line */ }, [customer, includeClosed, part, debounced]);
 
   const shown = useMemo(() => {
@@ -102,6 +114,12 @@ export default function CustomerSchedulePage() {
             <input disabled={!customer} className="w-full rounded-xl border border-zinc-300 bg-transparent py-2 pl-8 pr-2 text-sm dark:border-zinc-700" placeholder="Part no., customer part, WO, OAR or PO…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           {(part || search) && <button type="button" onClick={() => { setPart(""); setSearch(""); }} className="text-xs font-bold text-blue-600">Clear filters</button>}
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} disabled={!customer} className="rounded-xl border border-zinc-300 bg-transparent px-2 py-2 text-sm dark:border-zinc-700" title="Sort order">
+            <option value="fifo">FIFO: earliest commitment first</option>
+            <option value="latest">Latest commitment first</option>
+            <option value="complete">Planned completion date</option>
+            <option value="wo">Work order number</option>
+          </select>
           <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={includeClosed} onChange={(e) => setIncludeClosed(e.target.checked)} /> Include dispatched / closed</label>
         </div>
 
@@ -122,7 +140,7 @@ export default function CustomerSchedulePage() {
               <table className="w-full min-w-[1100px] text-xs">
                 <thead>
                   <tr className="bg-amber-400/90 text-zinc-900">
-                    <th rowSpan={2} className="p-2 text-left">OAR / PO</th><th rowSpan={2} className="p-2 text-left">WO</th><th rowSpan={2} className="p-2 text-left">Internal part no. / customer part</th>
+                    <th rowSpan={2} className="p-2 text-center" title="Build order: earliest commitment date first">FIFO #</th><th rowSpan={2} className="p-2 text-left">OAR / PO</th><th rowSpan={2} className="p-2 text-left">WO</th><th rowSpan={2} className="p-2 text-left">Internal part no. / customer part</th>
                     <th rowSpan={2} className="p-2 text-right">Qty</th>
                     {stages.map((s) => <th key={s} colSpan={2} className="border-l border-amber-500/40 p-1.5 text-center">{s}</th>)}
                     <th rowSpan={2} className="border-l border-amber-500/40 p-2 text-center">Committed delivery</th>
@@ -133,9 +151,10 @@ export default function CustomerSchedulePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.rows.length === 0 && <tr><td colSpan={6 + stages.length * 2} className="p-6 text-center text-zinc-500">This customer has no work orders yet.</td></tr>}
-                  {data.rows.map((r) => (
+                  {data.rows.length === 0 && <tr><td colSpan={7 + stages.length * 2} className="p-6 text-center text-zinc-500">This customer has no work orders yet.</td></tr>}
+                  {sortedRows.map((r) => (
                     <tr key={r.wo_number} className="border-t border-zinc-100 dark:border-zinc-800">
+                      <td className="p-2 text-center align-top font-extrabold tabular-nums text-zinc-700 dark:text-zinc-200">{r.fifo ?? ""}</td>
                       <td className="p-2 align-top"><div className="font-mono font-bold">{r.oar_numbers.join(", ") || "—"}</div><div className="text-[11px] text-zinc-500">{r.customer_po}</div></td>
                       <td className="p-2 align-top"><div className="font-mono font-bold">{r.wo_number}</div><div className="text-[11px] text-zinc-500">{r.setup_number ? `Setup ${r.setup_number} · ` : ""}at {r.current_stage || "—"}</div></td>
                       <td className="p-2 align-top"><div className="font-semibold">{r.part_number}</div><div className="text-[11px] text-zinc-500">{r.description}</div></td>
