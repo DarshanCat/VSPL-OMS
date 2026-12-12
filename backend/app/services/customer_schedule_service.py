@@ -148,6 +148,9 @@ def build(db: Session, customer: str, include_closed: bool = False, today: Optio
         r["fifo"] = i
     parts = sorted({r["part_number"] for r in rows if r["part_number"]})          # every part of the customer, before filtering
     rows = [r for r in rows if _matches(r, part, q)]
+    # columns follow the shop-floor flow, whatever order the work orders happened to list their stages in
+    flow = ["F1", "F2", "F3", "SP", "FI", "PACKING", "BSR", "DISPATCH"]
+    stage_order.sort(key=lambda k: (flow.index(k) if k in flow else len(flow), k))
     return {"customer": customer, "as_of": today.isoformat(), "stage_order": stage_order, "include_closed": include_closed, "parts": parts,
             "count": len(rows), "late_count": sum(1 for r in rows if r["on_time"] is False), "rows": rows}
 

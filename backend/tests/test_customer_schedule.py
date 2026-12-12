@@ -101,3 +101,9 @@ def test_fifo_order_earliest_commitment_first_and_no_date_last(env):
     # the rank is the same with a filter on
     only = svc.build(env.db, "Cust", q="wo-l")["rows"]
     assert [(r["fifo"], r["wo_number"]) for r in only] == [(3, "WO-L")]
+
+
+def test_stage_columns_follow_the_flow_even_when_work_orders_list_them_differently(env):
+    mkwo(env, "WO-A", stages=["F1", "F2", "FI", "PACKING", "DISPATCH"], planned=_plan(1), commitment=d(30))
+    mkwo(env, "WO-B", stages=["F1", "F2", "F3", "SP", "FI", "PACKING", "DISPATCH"], planned=_plan(1), commitment=d(40))
+    assert svc.build(env.db, "Cust")["stage_order"] == ["F1", "F2", "F3", "SP", "FI", "PACKING", "DISPATCH"]
