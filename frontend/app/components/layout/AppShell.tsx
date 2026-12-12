@@ -198,6 +198,12 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ["admin", "planner"],
       },
       {
+        name: "Plant Head Weekly",
+        href: "/planning/plant-head",
+        icon: <CalendarRange className="h-4 w-4 text-rose-500" />,
+        roles: ["admin", "planner", "ceo", "production_manager"],
+      },
+      {
         name: "Customer Schedule",
         href: "/planning/customer-schedule",
         icon: <CalendarRange className="h-4 w-4 text-orange-500" />,

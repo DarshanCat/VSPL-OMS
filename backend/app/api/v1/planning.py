@@ -12,6 +12,7 @@ from app.models.audit import AuditLog
 from app.models.planning import StageLeadTime
 from app.models.user import User
 from app.services import customer_schedule_service as customer_schedule
+from app.services import plant_head_service as plant_head
 from app.services.stage_plan_service import EDITABLE_STAGES, STAGE_LEAD_DAYS, load_lead_days
 
 router = APIRouter(prefix="/api/v1/planning", tags=["planning"])
@@ -72,6 +73,14 @@ def update_lead_times(
 
 
 # ------------------------------------------------------------------ customer production schedule
+@router.get("/plant-head")
+def plant_head_dashboard(setup: str = Query(None), customer: str = Query(None), q: str = Query(None),
+                         db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Plant Head follow-up: work orders by commitment date - what to do and dispatch this week and next week."""
+    deny_if_supervisor(user)
+    return plant_head.build(db, setup=setup, customer=customer, q=q)
+
+
 @router.get("/customer-schedule/customers")
 def customer_schedule_customers(include_closed: bool = False, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Customers that have Work Orders (for the picker), with how many."""

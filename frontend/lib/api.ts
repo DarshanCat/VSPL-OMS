@@ -3452,3 +3452,28 @@ export async function downloadCustomerScheduleExcel(customer: string, includeClo
   const safe = customer.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 40) || "customer";
   await downloadFile(`/api/v1/planning/customer-schedule/export.xlsx?customer=${encodeURIComponent(customer)}&include_closed=${includeClosed}&part=${encodeURIComponent(part)}&q=${encodeURIComponent(q)}`, `schedule_${safe}.xlsx`);
 }
+
+
+// ---- Plant Head weekly dashboard ----
+export interface PlantHeadStageTodo { stage: string; planned_end: string | null; late_days?: number | null }
+export interface PlantHeadRow {
+  wo_number: string; customer: string; setup_number: string | null; part_number: string; description: string; qty: number;
+  oar_numbers: string[]; customer_po: string; current_stage: string | null; status: string; commitment_date: string | null;
+  completes_on: string | null; slip_days: number | null; on_time: boolean | null; fifo: number | null;
+  due: "OVERDUE" | "THIS_WEEK" | "NEXT_WEEK" | "LATER" | "NO_DATE";
+  dispatch_this_week: boolean; dispatch_next_week: boolean; at_packing: boolean;
+  next_stage: string | null; next_stage_due: string | null;
+  todo_this_week: PlantHeadStageTodo[]; todo_next_week: PlantHeadStageTodo[]; behind_stages: PlantHeadStageTodo[];
+}
+export interface PlantHeadTotals { wos: number; pcs: number }
+export interface PlantHeadDashboard {
+  as_of: string; weeks: { this_start: string; this_end: string; next_start: string; next_end: string };
+  setups: string[]; customers: string[];
+  kpis: { overdue: PlantHeadTotals; dispatch_this_week: PlantHeadTotals; dispatch_next_week: PlantHeadTotals; later: PlantHeadTotals; no_date: PlantHeadTotals; ready_to_dispatch: PlantHeadTotals; total: PlantHeadTotals };
+  stages_this_week: { stage: string; wos: number; pcs: number }[]; stages_next_week: { stage: string; wos: number; pcs: number }[];
+  rows: PlantHeadRow[];
+}
+export async function getPlantHeadDashboard(params: { setup?: string; customer?: string; q?: string }): Promise<PlantHeadDashboard> {
+  const { data } = await api.get("/api/v1/planning/plant-head", { params: { setup: params.setup || undefined, customer: params.customer || undefined, q: params.q || undefined } });
+  return data;
+}

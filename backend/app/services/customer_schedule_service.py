@@ -77,11 +77,9 @@ def _matches(r: Dict, part: Optional[str], q: Optional[str]) -> bool:
     return True
 
 
-def build(db: Session, customer: str, include_closed: bool = False, today: Optional[date] = None,
-          part: Optional[str] = None, q: Optional[str] = None) -> Dict:
-    today = today or date.today()
-    want = (customer or "").strip().lower()
-    wos = [w for w in _wos(db, include_closed) if _customer_of(w).strip().lower() == want]
+def build_rows(db: Session, wos: List[WorkOrder], today: date) -> tuple:
+    """The schedule row of every work order given (commitment date, stage plan with P / A dates, slip). Also used by the
+    Plant Head dashboard. Returns (rows, stage_order)."""
     wo_ids = [w.id for w in wos]
 
     routes: Dict[str, List[WORoute]] = defaultdict(list)
@@ -131,7 +129,7 @@ def build(db: Session, customer: str, include_closed: bool = False, today: Optio
         slip = (fin_date - commit).days if (fin_date and commit) else None
         pt = wo.order.part if wo.order is not None else None
         rows.append({
-            "wo_number": wo.wo_number, "status": getattr(wo.status, "value", wo.status), "current_stage": wo.current_stage,
+            "wo_number": wo.wo_number, "customer": _customer_of(wo), "status": getattr(wo.status, "value", wo.status), "current_stage": wo.current_stage,
             "qty": wo.physical_wo_qty,
             "oar_numbers": [o.oar_number for o in orders if o.oar_number], "customer_po": next((o.customer_po for o in orders if o.customer_po), ""),
             "part_number": pt.part_number if pt else "", "description": (pt.description if pt else "") or "",
@@ -141,6 +139,15 @@ def build(db: Session, customer: str, include_closed: bool = False, today: Optio
             "on_time": None if slip is None else slip <= 0,
             "stages": stages,
         })
+    return rows, stage_order
+
+
+def build(db: Session, customer: str, include_closed: bool = False, today: Optional[date] = None,
+          part: Optional[str] = None, q: Optional[str] = None) -> Dict:
+    today = today or date.today()
+    want = (customer or "").strip().lower()
+    wos = [w for w in _wos(db, include_closed) if _customer_of(w).strip().lower() == want]
+    rows, stage_order = build_rows(db, wos, today)
     # FIFO: the order to build in = earliest commitment first, latest last (no date at the very end).
     # The rank is given over all the customer's work orders, so it stays the same when a filter is on.
     rows.sort(key=lambda r: (r["commitment_date"] is None, r["commitment_date"] or "", r["wo_number"]))
