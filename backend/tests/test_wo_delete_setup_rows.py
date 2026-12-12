@@ -48,3 +48,55 @@ def test_delete_with_a_vendor_trip_is_refused_politely(db):
         OperationsService.delete_work_order(db, "WO-1", force_unstarted_release=True)
     assert e.value.status_code == 400
     assert db.query(WorkOrder).count() == 1 and db.query(WOHeat).count() == 1
+
+
+def _history(db):
+    from app.models.production import ProductionUpdate, ProductionStatus
+    from app.models.production_movement import ProductionMovement
+    from app.models.mrb import MRBReview
+    from app.models.packing import PackingRecord, PackingTransaction
+    wo = db.query(WorkOrder).first()
+    pu = ProductionUpdate(work_order_id=wo.id, stage="F1", status=ProductionStatus.COMPLETED, good_qty=5)
+    db.add(pu); db.flush()
+    db.add(MRBReview(mrb_number="MRB-X1", work_order_id=wo.id, stage="F1", production_update_id=pu.id))
+    db.add(ProductionMovement(movement_id="MOV-X1", work_order_id=wo.id, from_stage="F1", to_stage="PACKING", quantity_moved=5))
+    db.add(PackingRecord(work_order_id=wo.id))
+    db.add(PackingTransaction(work_order_id=wo.id, packed_quantity=5))
+    db.commit()
+
+
+def test_history_blocks_a_normal_delete(db):
+    _history(db)
+    with pytest.raises(HTTPException) as e:
+        OperationsService.delete_work_order(db, "WO-1", force_unstarted_release=True)
+    assert "stage movements" in e.value.detail and "packing records" in e.value.detail
+    assert db.query(WorkOrder).count() == 1
+
+
+def test_admin_purge_deletes_the_work_order_with_its_history_and_keeps_a_backup(db):
+    from app.models.audit import AuditLog
+    from app.models.production import ProductionUpdate
+    from app.models.production_movement import ProductionMovement
+    from app.models.mrb import MRBReview
+    from app.models.packing import PackingRecord, PackingTransaction
+    _history(db)
+    r = OperationsService.delete_work_order(db, "WO-1", force_unstarted_release=True, purge_history=True)
+    assert r["success"] is True and "history" in r["message"]
+    assert db.query(WorkOrder).count() == 0
+    for m in (ProductionUpdate, ProductionMovement, MRBReview, PackingRecord, PackingTransaction):
+        assert db.query(m).count() == 0
+    a = db.query(AuditLog).filter(AuditLog.action == "WO_DELETED_WITH_HISTORY").one()
+    assert "MOV-X1" in a.details and "MRB-X1" in a.details
+
+
+def test_purge_still_refuses_when_a_vendor_trip_exists_and_keeps_everything(db):
+    from app.models.production_movement import ProductionMovement
+    _history(db)
+    wo = db.query(WorkOrder).first()
+    db.add(VendorDispatch(work_order_id=wo.id, dispatch_stage="F1", vendor_name="V", dc_number="D", dispatched_qty=5,
+                          received_qty=0, scrap_qty=0, status="AT_VENDOR"))
+    db.commit()
+    with pytest.raises(HTTPException) as e:
+        OperationsService.delete_work_order(db, "WO-1", force_unstarted_release=True, purge_history=True)
+    assert "vendor dispatches" in e.value.detail
+    assert db.query(WorkOrder).count() == 1 and db.query(ProductionMovement).count() == 1

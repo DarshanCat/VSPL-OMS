@@ -270,6 +270,7 @@ def get_stage_state(
 def delete_work_order(
     wo_identifier: str,
     force_unstarted_release: bool = False,
+    purge_history: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(require_roles(*PLANNING_ROLES))
 ):
@@ -292,6 +293,14 @@ def delete_work_order(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only ADMIN, PLANNER, or PRODUCTION_MANAGER can delete an unstarted released Work Order."
             )
+    if purge_history:
+        from app.models.user import UserRole
+        is_admin = user.has_any_role(UserRole.ADMIN) if hasattr(user, "has_any_role") else user.role == UserRole.ADMIN
+        if not is_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only ADMIN can delete a Work Order together with its production history."
+            )
     return OperationsService.delete_work_order(
-        db, wo_identifier, current_user=user, force_unstarted_release=force_unstarted_release
+        db, wo_identifier, current_user=user, force_unstarted_release=force_unstarted_release, purge_history=purge_history
     )

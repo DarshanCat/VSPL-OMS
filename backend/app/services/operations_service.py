@@ -1,3 +1,4 @@
+import json
 import math
 import uuid
 from datetime import datetime, date
@@ -783,8 +784,12 @@ class OperationsService:
         wo_identifier: str,
         current_user: Optional[User] = None,
         force_unstarted_release: bool = False,
+        purge_history: bool = False,
     ) -> dict:
-        """Safely delete an unreleased Work Order (or ADMIN-forced unstarted released WO) with zero shop-floor/child activity."""
+        """Safely delete an unreleased Work Order (or ADMIN-forced unstarted released WO) with zero shop-floor/child activity.
+        With purge_history (ADMIN only, checked by the caller) a work order that has shop-floor history (production entries,
+        stage movements, MRB reviews, NC records, packing records) is deleted together with that history, whose rows are kept in
+        the audit log. Dispatches, invoices, DC/vendor records, conversions, returns, BSR stock and MMS reservations still block."""
         clean_id = (wo_identifier or "").strip()
         if not clean_id:
             raise HTTPException(
@@ -810,7 +815,7 @@ class OperationsService:
                 detail=f"Work Order '{clean_id}' not found."
             )
 
-        if not force_unstarted_release and (wo.released_by or wo.release_date or wo.manufacturing_released_at):
+        if not force_unstarted_release and not purge_history and (wo.released_by or wo.release_date or wo.manufacturing_released_at):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot delete Work Order '{wo.wo_number}' because it has already been released."
@@ -827,6 +832,7 @@ class OperationsService:
         from app.models.customer_return import CustomerReturn
         from app.models.bsr_stock import BSRStock
 
+        _HISTORY = {"production updates", "stage movements", "NC records", "MRB reviews", "packing records", "packing transactions"}
         blockers = []
         if db.query(ProductionUpdate).filter(ProductionUpdate.work_order_id == wo.id).first() is not None:
             blockers.append("production updates")
@@ -869,11 +875,18 @@ class OperationsService:
         except ImportError:
             pass
 
+        history = [b for b in blockers if b in _HISTORY]
+        if purge_history:
+            blockers = [b for b in blockers if b not in _HISTORY]
         if blockers:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot delete Work Order '{wo.wo_number}' because it has recorded {', '.join(blockers)}."
+                       + (" These are linked to other departments' records and must be reversed first." if purge_history else "")
             )
+        purged_snapshot = None
+        if purge_history and history:
+            purged_snapshot = OperationsService._purge_wo_history(db, wo)
 
         wo_id_str = str(wo.id)
         wo_num = wo.wo_number
@@ -903,6 +916,14 @@ class OperationsService:
             entity_id=wo_id_str,
             details=f"Deleted unreleased Work Order {wo_num} (Qty: {qty}, OAR: {oar_num or 'N/A'})"
         )
+        if purged_snapshot is not None:
+            audit.action = "WO_DELETED_WITH_HISTORY"
+            audit.details = (f"Deleted Work Order {wo_num} (Qty: {qty}, OAR: {oar_num or 'N/A'}) together with its history: "
+                             + ", ".join(f"{k} {len(v)}" for k, v in purged_snapshot.items() if v)
+                             + ". Rows removed (backup): " + json.dumps(purged_snapshot, default=str))
+            notes_msg = " Its shop-floor history was removed and kept in the audit log."
+        else:
+            notes_msg = ""
         db.add(audit)
         db.commit()
 
@@ -911,8 +932,50 @@ class OperationsService:
             "wo_number": wo_num,
             "oar_number": oar_num,
             "freed_qty": qty,
-            "message": f"Work Order '{wo_num}' deleted successfully and {qty} pcs freed back to {oar_num or 'parent OAR'}."
+            "message": f"Work Order '{wo_num}' deleted successfully and {qty} pcs freed back to {oar_num or 'parent OAR'}." + notes_msg
         }
+
+    @staticmethod
+    def _purge_wo_history(db: Session, wo: WorkOrder) -> Dict[str, list]:
+        """Delete a work order's shop-floor history and return the removed rows (by table) for the audit log. Rows in other tables
+        that point at a removed row are cleared (nullable link) or removed with it (mandatory link), whatever those tables are."""
+        from app.core.database import Base
+        from app.models.production import ProductionUpdate
+        from app.models.production_movement import ProductionMovement
+        from app.models.mrb import MRBReview
+        from app.models.packing import PackingRecord, PackingTransaction
+        removed: Dict[str, list] = {}
+
+        def row_dict(table, row) -> dict:
+            return {c.name: (None if row[c.name] is None else str(row[c.name])) for c in table.columns}
+
+        def purge(table, where_sql, depth: int = 0) -> None:
+            if depth > 6:
+                raise HTTPException(status.HTTP_409_CONFLICT, "History is linked too deeply to delete safely.")
+            rows = [dict(r) for r in db.execute(table.select().where(where_sql)).mappings().all()]
+            if not rows:
+                return
+            removed.setdefault(table.name, []).extend(row_dict(table, r) for r in rows)
+            pk = list(table.primary_key.columns)[0]
+            ids = [r[pk.name] for r in rows]
+            for other in Base.metadata.sorted_tables:
+                for fk in other.foreign_keys:
+                    if fk.column.table is not table or fk.parent.table is table:
+                        continue
+                    refs = other.c[fk.parent.name]
+                    if fk.column is not pk:
+                        continue
+                    if fk.parent.nullable:
+                        db.execute(other.update().where(refs.in_(ids)).values({fk.parent.name: None}))
+                    else:
+                        purge(other, refs.in_(ids), depth + 1)
+            db.execute(table.delete().where(pk.in_(ids)))
+
+        for model in (MRBReview, NCRecord, PackingTransaction, PackingRecord, ProductionMovement, ProductionUpdate):
+            t = model.__table__
+            purge(t, t.c.work_order_id == wo.id)
+        db.flush()
+        return removed
 
     @staticmethod
     def create_work_order(

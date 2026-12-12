@@ -165,7 +165,18 @@ function WOReleaseSearchContent() {
     setDeletingWoNumber(wo.wo_number);
     setDeleteErrorMsg("");
     try {
-      const res = await deleteWorkOrder(wo.wo_number, isReleased);
+      let res;
+      try {
+        res = await deleteWorkOrder(wo.wo_number, isReleased);
+      } catch (first: any) {
+        const why = String(first?.response?.data?.detail || "");
+        // Shop-floor history blocks a normal delete; an admin may delete the work order together with it.
+        if (!why.includes("because it has recorded") ||
+            !window.confirm(`${why}\n\nAdmin only: delete ${wo.wo_number} together with this history?\n\nThe removed rows are kept in the audit log. Dispatches, invoices, DC/vendor records, conversions and returns still block the delete.`)) {
+          throw first;
+        }
+        res = await deleteWorkOrder(wo.wo_number, true, true);
+      }
       setEditSuccessMsg(res.message || `Work Order ${wo.wo_number} deleted.`);
       await fetchData();
       setTimeout(() => setEditSuccessMsg(""), 5000);
