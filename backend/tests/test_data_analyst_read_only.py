@@ -56,3 +56,12 @@ def test_read_only_account_detection():
     assert is_read_only_account(User(role=UserRole.DATA_ANALYST))
     assert not is_read_only_account(User(role=UserRole.ADMIN))
     assert not is_read_only_account(User(role=UserRole.DATA_ANALYST, secondary_role=UserRole.PLANNER))
+
+
+def test_analyst_can_read_role_restricted_endpoints_but_not_user_management(client):
+    h = _h("analyst@vspl.test")
+    # an endpoint limited to other roles (accounts/admin/...): the analyst may look, not touch
+    assert client.get("/api/v1/invoices", headers=h).status_code == 200
+    assert client.post("/api/v1/invoices/drafts", json={}, headers=h).status_code == 403
+    assert client.get("/api/v1/users", headers=h).status_code == 403          # user management stays closed
+    assert client.get("/api/v1/superadmin-wo/WO-1", headers=h).status_code in (403, 404)

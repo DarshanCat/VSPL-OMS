@@ -12,6 +12,7 @@ bearer_scheme = HTTPBearer()
 # POSTs (change own password, ask the AI assistant a question). Every other write is refused here, so a new
 # endpoint that forgets a role list is still safe for this account.
 READ_ONLY_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+READ_ONLY_CLOSED_PREFIXES = ("/api/v1/users", "/api/v1/roles", "/api/v1/superadmin", "/api/v1/superadmin-wo")
 READ_ONLY_ALLOWED_WRITES = {("POST", "/api/v1/auth/change-password"), ("POST", "/api/v1/ai/query")}
 
 
@@ -44,7 +45,12 @@ def get_current_user(
 
 def require_roles(*roles: UserRole):
     allowed_values = {r.value if hasattr(r, "value") else str(r).lower() for r in roles}
-    def wrapper(user: User = Depends(get_current_user)) -> User:
+    def wrapper(request: Request, user: User = Depends(get_current_user)) -> User:
+        # A view-only Data Analyst may READ endpoints that are limited to other roles (writes were already refused
+        # in get_current_user). User management and the super-admin tools stay closed to this account.
+        if (is_read_only_account(user) and request.method.upper() in READ_ONLY_SAFE_METHODS
+                and not request.url.path.startswith(READ_ONLY_CLOSED_PREFIXES)):
+            return user
         if hasattr(user, "has_any_role"):
             if not user.has_any_role(*roles):
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")

@@ -270,7 +270,7 @@ def test_roles_outside_the_tuple_get_403_and_roles_inside_get_through(api, metho
     before = state(api.db)
     for role in UserRole:
         resp = api.call(method, url, role, json=body)
-        if role in allowed:
+        if role in allowed or (role == UserRole.DATA_ANALYST and method == "GET"):          # the view-only analyst may read
             assert resp.status_code not in (401, 403), (role, resp.status_code, resp.text)      # reached the adapter
         else:
             assert resp.status_code == 403 and (resp.json()["detail"] == "Insufficient permissions" or (role == "data_analyst" and "view-only" in resp.json()["detail"])), role
