@@ -87,6 +87,9 @@ class InvoicePaymentUpdate(BaseModel):
     payment_reference: Optional[str] = Field(None, max_length=200, description="UTR, Cheque number, Transaction ID")
     payment_remarks: Optional[str] = Field(None, max_length=1000)
 
+class TallyNumberUpdate(BaseModel):
+    tally_number: Optional[str] = Field(None, max_length=100, description="Tally voucher/entry number; empty clears it")
+
 class CustomerReturnCreate(BaseModel):
     customer_code: str = Field(..., description="Customer identifier")
     customer_name: Optional[str] = None

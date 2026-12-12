@@ -669,6 +669,11 @@ export async function getDispatchHistory(): Promise<DispatchItem[]> {
   return data;
 }
 
+export async function updateDispatchTally(dispatchId: string, tallyNumber: string): Promise<DispatchItem> {
+  const { data } = await api.patch(`/api/v1/dispatch/${encodeURIComponent(dispatchId)}/tally`, { tally_number: tallyNumber });
+  return data;
+}
+
 export async function updateInvoicePayment(dispatchId: string, payload: {
   payment_status: string;
   paid_amount?: number;

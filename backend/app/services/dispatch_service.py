@@ -539,7 +539,52 @@ class DispatchService:
             paid_amount=d.paid_amount or 0.0,
             payment_date=d.payment_date,
             payment_reference=d.payment_reference,
-            payment_remarks=d.payment_remarks
+            payment_remarks=d.payment_remarks,
+            tally_number=d.tally_number,
+        )
+
+    @staticmethod
+    def update_tally_number(db: Session, dispatch_id: str, tally_number: Optional[str], current_user: Optional[User] = None) -> DispatchHistoryItem:
+        """Correct (or fill in) the Tally number of an issued dispatch / invoice. Everything else on it is untouched."""
+        try:
+            key = uuid.UUID(str(dispatch_id))
+            d = db.query(Dispatch).filter(Dispatch.id == key).first()
+        except ValueError:
+            d = None
+        if d is None:
+            d = db.query(Dispatch).filter(Dispatch.invoice_number == dispatch_id).first()
+        if not d:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Dispatch invoice '{dispatch_id}' not found.")
+        new = (tally_number or "").strip() or None
+        old = d.tally_number
+        if new != old:
+            d.tally_number = new
+            who = current_user.full_name if current_user else "User"
+            db.add(AuditLog(
+                user_id=current_user.id if current_user else None, user_name=who,
+                action="UPDATE_TALLY_NUMBER", entity="Dispatch", entity_id=d.invoice_number,
+                old_value=f"Tally: {old or '-'}", new_value=f"Tally: {new or '-'}",
+                details=f"Invoice: {d.invoice_number}, Tally number changed by {who}"))
+            db.commit()
+            db.refresh(d)
+        return DispatchService.update_invoice_payment_view(d)
+
+    @staticmethod
+    def update_invoice_payment_view(d: Dispatch) -> DispatchHistoryItem:
+        wo = d.work_order
+        order = wo.order if wo else None
+        return DispatchHistoryItem(
+            id=str(d.id), work_order_id=str(wo.id) if wo else "", wo_number=wo.wo_number if wo else "",
+            customer_code=order.customer.customer_code if (order and order.customer) else "",
+            customer_name=order.customer.name if (order and order.customer) else "VSPL Customer",
+            customer_po=d.customer_po or (order.customer_po if order else ""),
+            part_number=order.part.part_number if (order and order.part) else "N/A",
+            invoice_number=d.invoice_number or "N/A", dispatched_qty=d.dispatched_qty,
+            dispatch_date=d.dispatch_date or datetime.now(),
+            dispatcher_name=d.dispatcher.full_name if d.dispatcher else "Dispatch Dept",
+            unit_price=d.unit_price or 0.0, total_invoice_value=d.total_invoice_value or 0.0,
+            payment_status=d.payment_status, paid_amount=d.paid_amount or 0.0, payment_date=d.payment_date,
+            payment_reference=d.payment_reference, payment_remarks=d.payment_remarks, tally_number=d.tally_number,
         )
 
     # =========================================================================

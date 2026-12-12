@@ -3,11 +3,11 @@ from fastapi import APIRouter, Depends, Query, Path
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.api.deps import get_current_user, require_roles
-from app.core.roles import DISPATCH_EXECUTION_ROLES, PLANNING_ROLES
+from app.core.roles import ACCOUNTS_ROLES, DISPATCH_EXECUTION_ROLES, PLANNING_ROLES
 from app.models.user import User
 from app.schemas.dispatch import (
     DispatchQueueItem, DispatchRequest, DispatchResponse, DispatchHistoryItem,
-    InvoicePaymentUpdate, CustomerReturnCreate, CustomerReturnOut, CustomerReturnResponse
+    InvoicePaymentUpdate, TallyNumberUpdate, CustomerReturnCreate, CustomerReturnOut, CustomerReturnResponse
 )
 from app.services.dispatch_service import DispatchService
 
@@ -49,6 +49,16 @@ def update_invoice_payment(
 ):
     """Update payment status (PAID, UNPAID, PARTIALLY_PAID) and transaction reference for an invoice."""
     return DispatchService.update_invoice_payment(db, dispatch_id, payload, current_user=user)
+
+@router.patch("/{dispatch_id}/tally", response_model=DispatchHistoryItem)
+def update_tally_number(
+    dispatch_id: str = Path(..., description="Dispatch ID or Invoice Number"),
+    payload: TallyNumberUpdate = ...,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*DISPATCH_EXECUTION_ROLES, *ACCOUNTS_ROLES))
+):
+    """Edit the Tally number of an issued invoice (dispatch, accounts and admin). Logged in the audit trail."""
+    return DispatchService.update_tally_number(db, dispatch_id, payload.tally_number, current_user=user)
 
 @router.get("/pricing-lookup")
 def lookup_product_pricing(

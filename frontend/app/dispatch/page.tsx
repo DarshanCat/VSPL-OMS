@@ -33,6 +33,7 @@ import {
   getDispatchHistory,
   getCurrentUser,
   updateInvoicePayment,
+  updateDispatchTally,
   lookupProductPricing,
   createCustomerReturn,
   getCustomerReturns,
@@ -98,6 +99,8 @@ export default function DispatchPage() {
   const [returnSuccessMsg, setReturnSuccessMsg] = useState("");
 
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [tallyEdit, setTallyEdit] = useState<{ id: string; value: string } | null>(null);
+  const [tallyErr, setTallyErr] = useState("");
   const [editDispatchId, setEditDispatchId] = useState<string | null>(null);
   useEffect(() => { getCurrentUser().then((u) => setIsSuperAdmin(!!u.is_super_admin)).catch(() => {}); }, []);
 
@@ -709,7 +712,32 @@ export default function DispatchPage() {
                             <td className="py-3 px-3 font-mono font-bold text-emerald-600 dark:text-emerald-400">
                               {h.invoice_number}
                             </td>
-                            <td className="py-3 px-3 font-mono text-zinc-700 dark:text-zinc-300">{h.tally_number || "—"}</td>
+                            <td className="py-3 px-3 font-mono text-zinc-700 dark:text-zinc-300">
+                              {tallyEdit?.id === h.id ? (
+                                <div className="flex items-center gap-1">
+                                  <input autoFocus value={tallyEdit.value} maxLength={100} aria-label="Tally number"
+                                    onChange={(e) => setTallyEdit({ id: h.id, value: e.target.value })}
+                                    onKeyDown={(e) => { if (e.key === "Escape") setTallyEdit(null); if (e.key === "Enter") (e.currentTarget.nextElementSibling as HTMLButtonElement | null)?.click(); }}
+                                    className="w-24 rounded-md border border-zinc-300 bg-white px-1.5 py-1 text-[11px] dark:border-zinc-600 dark:bg-zinc-900" />
+                                  <button type="button" onClick={async () => {
+                                    setTallyErr("");
+                                    try {
+                                      const upd = await updateDispatchTally(h.id, tallyEdit.value);
+                                      setHistory((prev) => prev.map((x) => x.id === h.id ? { ...x, tally_number: upd.tally_number } : x));
+                                      setTallyEdit(null);
+                                    } catch (err: any) { setTallyErr(err?.response?.data?.detail || "Could not save the Tally number."); }
+                                  }} className="rounded-md bg-emerald-600 px-1.5 py-1 text-[10px] font-bold text-white">Save</button>
+                                  <button type="button" onClick={() => setTallyEdit(null)} className="text-[10px] font-bold text-zinc-500">Cancel</button>
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5">
+                                  {h.tally_number || "—"}
+                                  <button type="button" onClick={() => { setTallyErr(""); setTallyEdit({ id: h.id, value: h.tally_number || "" }); }}
+                                    className="rounded-md border border-zinc-200 px-1 py-0.5 text-[9px] font-bold text-blue-600 hover:bg-blue-50 dark:border-zinc-700 dark:hover:bg-zinc-800" title="Edit the Tally number">Edit</button>
+                                </span>
+                              )}
+                              {tallyEdit?.id === h.id && tallyErr && <div className="mt-0.5 text-[10px] font-semibold text-rose-600">{tallyErr}</div>}
+                            </td>
                             <td className="py-3 px-3 text-zinc-500">{h.dispatch_date?.substring(0, 10)}</td>
                             <td className="py-3 px-3 font-mono font-bold text-zinc-900 dark:text-zinc-100">
                               <Link href={`/production/tracking?wo=${h.wo_number}`} className="hover:underline">
